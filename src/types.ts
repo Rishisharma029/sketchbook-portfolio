@@ -1,0 +1,109 @@
+export type ActiveSection =
+  | 'collections'
+  | 'about'
+  | 'cv'
+  | 'sketchbooks'
+  | 'commissions';
+
+export type PageMode = 'spread' | 'single';
+
+export interface SketchbookPage {
+  id: string;
+  imageUrl: string;
+  mode: PageMode;
+  rotation: number;
+  fit?: 'cover' | 'contain'; // 'cover' fills page uniformly edge-to-edge (default)
+  scale?: number; // 1.0 – 2.2 fine zoom adjustment
+  posX?: number; // 0 – 100 object-position X %
+  posY?: number; // 0 – 100 object-position Y %
+  caption?: string;
+  date?: string;
+  createdAt: number;
+}
+
+export interface Sketchbook {
+  id: string;
+  slug?: string; // clean URL slug for direct sharing e.g. "usa-istanbul-budapest-vienna"
+  title: string;
+  subtitle: string;
+  year?: string;
+  coverUrl: string;
+  coverColor?: string;
+  coverInk?: string;
+  coverRotation?: number;
+  paperNote?: string;
+  pages: SketchbookPage[];
+  description?: string;
+  locked?: boolean;
+  passwordHash?: string;
+  passwordHint?: string;
+  createdAt: number;
+}
+
+export interface Artwork {
+  id: string;
+  title: string;
+  year: string;
+  medium: string;
+  dimensions: string;
+  imageUrl: string;
+  collectionId: string;
+  status?: 'Available' | 'Sold' | 'Private collection';
+  notes?: string;
+}
+
+export interface Collection {
+  id: string;
+  title: string;
+  year: string;
+  description: string;
+  artworks: Artwork[];
+}
+
+export interface CVEntry {
+  id: string;
+  year: string;
+  text: string;
+  location?: string;
+}
+
+export interface CVSection {
+  id: string;
+  heading: string;
+  entries: CVEntry[];
+}
+
+export interface SiteProfile {
+  artistName: string;
+  location: string;
+  email: string;
+  instagramHandle: string;
+  instagramUrl: string;
+  aboutHeadline: string;
+  aboutParagraphs: string[];
+  aboutPhotoUrl: string;
+  commissionsStatus: string;
+  commissionsIntro: string;
+  commissionsNotes: string[];
+  newsletterText: string;
+}
+
+export interface CommissionInquiry {
+  id: string;
+  name: string;
+  email: string;
+  sizeOrType: string;
+  message: string;
+  createdAt: number;
+}
+
+export interface PortfolioData {
+  version: number;
+  profile: SiteProfile;
+  sketchbooks: Sketchbook[];
+  collections: Collection[];
+  cv: CVSection[];
+  newsletterSubscribers: string[];
+  inquiries: CommissionInquiry[];
+  visitorMode: boolean;
+}

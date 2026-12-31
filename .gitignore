@@ -1,0 +1,5 @@
+node_modules
+dist
+marketing
+.DS_Store
+*.log
