@@ -54,6 +54,7 @@ interface StudioModalProps {
   initialSketchbookId?: string | null;
   onClose: () => void;
   onChange: (next: PortfolioData) => void;
+  onSketchbooksChanged: (nextBooks: PortfolioData['sketchbooks']) => void;
   onUpdateSketchbook: (updated: Sketchbook) => void;
   onSaveSketchbook: (book: Sketchbook) => void;
   onOpenSketchbook: (id: string) => void;
@@ -69,6 +70,7 @@ export const StudioModal: React.FC<StudioModalProps> = ({
   initialSketchbookId = null,
   onClose,
   onChange,
+  onSketchbooksChanged,
   onUpdateSketchbook,
   onSaveSketchbook,
   onOpenSketchbook,
@@ -141,7 +143,7 @@ export const StudioModal: React.FC<StudioModalProps> = ({
     };
     try {
       const created = await createSketchbookRemote(draft);
-      onChange({ ...data, sketchbooks: [created, ...data.sketchbooks] });
+      onSketchbooksChanged([created, ...data.sketchbooks]);
       setSelectedSbId(created.id);
       setNewSbTitle('');
       setCreatingSb(false);
@@ -160,7 +162,7 @@ export const StudioModal: React.FC<StudioModalProps> = ({
     try {
       await deleteSketchbookRemote(slug, token);
       const remaining = data.sketchbooks.filter((s) => s.id !== id);
-      onChange({ ...data, sketchbooks: remaining });
+      onSketchbooksChanged(remaining);
       setSelectedSbId(remaining[0]?.id || '');
       setConfirmDeleteSb(false);
       onNotify('Sketchbook deleted from cloud.');
@@ -388,7 +390,7 @@ export const StudioModal: React.FC<StudioModalProps> = ({
                     try {
                       const imported = await parseImportedSketchbook(file);
                       const created = await createSketchbookRemote(imported);
-                      onChange({ ...data, sketchbooks: [created, ...data.sketchbooks] });
+                      onSketchbooksChanged([created, ...data.sketchbooks]);
                       setSelectedSbId(created.id);
                       onNotify(`Imported "${created.title}" to lily R2.`);
                     } catch (err) {

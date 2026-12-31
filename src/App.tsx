@@ -484,6 +484,9 @@ export const App: React.FC = () => {
           initialSketchbookId={studioState.sketchbookId}
           onClose={() => setStudioState((s) => ({ ...s, open: false }))}
           onChange={handleDataChange}
+          onSketchbooksChanged={(nextBooks) =>
+            setData((prev) => (prev ? { ...prev, sketchbooks: nextBooks } : prev))
+          }
           onUpdateSketchbook={handleUpdateSketchbook}
           onSaveSketchbook={(book) => void handleSaveBook(book)}
           onOpenSketchbook={(id) => void handleOpenBook(id)}
