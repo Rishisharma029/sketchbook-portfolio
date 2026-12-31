@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "lily-sketchbooks",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-31",
+  "compatibility_flags": ["nodejs_compat"],
+  "vars": {
+    "SITE_URL": "https://rishisharma029.github.io/sketchbook-portfolio/"
+  },
+  "r2_buckets": [
+    {
+      "binding": "LILY_BUCKET",
+      "bucket_name": "lily"
+    }
+  ],
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "head_sampling_rate": 1 },
+    "traces": { "enabled": true, "head_sampling_rate": 0.1 }
+  }
+}

@@ -28,15 +28,19 @@ import type {
 } from '../types';
 import {
   exportPortfolioJson,
-  exportSingleSketchbookJson,
-  filesToSketchbookPages,
   generateId,
+  getSketchbookSlug,
   getSketchbookUrl,
   parseImportedPortfolio,
   parseImportedSketchbook,
-  processImageFile,
   slugify,
 } from '../db';
+import {
+  createSketchbookRemote,
+  deleteSketchbookRemote,
+  uploadFilesToSketchbookPages,
+  uploadImageToR2,
+} from '../api';
 import { CLOTH_COVERS } from '../sound';
 import { BookCover } from './BookCover';
 import { UploadDropzone } from './UploadDropzone';
@@ -45,10 +49,13 @@ export type StudioTab = 'sketchbooks' | 'collections' | 'profile' | 'inbox' | 'b
 
 interface StudioModalProps {
   data: PortfolioData;
+  unlockTokens: Record<string, string>;
   initialTab?: StudioTab;
   initialSketchbookId?: string | null;
   onClose: () => void;
   onChange: (next: PortfolioData) => void;
+  onUpdateSketchbook: (updated: Sketchbook) => void;
+  onSaveSketchbook: (book: Sketchbook) => void;
   onOpenSketchbook: (id: string) => void;
   onLockSketchbook: (book: Sketchbook, mode: 'set' | 'remove') => void;
   onReset: () => void;
@@ -57,10 +64,13 @@ interface StudioModalProps {
 
 export const StudioModal: React.FC<StudioModalProps> = ({
   data,
+  unlockTokens,
   initialTab = 'sketchbooks',
   initialSketchbookId = null,
   onClose,
   onChange,
+  onUpdateSketchbook,
+  onSaveSketchbook,
   onOpenSketchbook,
   onLockSketchbook,
   onReset,
@@ -109,18 +119,15 @@ export const StudioModal: React.FC<StudioModalProps> = ({
   const activeBook = data.sketchbooks.find((s) => s.id === selectedSbId) || data.sketchbooks[0];
 
   const updateSketchbook = (updated: Sketchbook) => {
-    onChange({
-      ...data,
-      sketchbooks: data.sketchbooks.map((s) => (s.id === updated.id ? updated : s)),
-    });
+    onUpdateSketchbook(updated);
   };
 
-  const handleCreateSketchbook = (e: React.FormEvent) => {
+  const handleCreateSketchbook = async (e: React.FormEvent) => {
     e.preventDefault();
     const title = newSbTitle.trim() || 'Untitled Sketchbook';
     const yr =
       newSbSubtitle.match(/\b(19|20)\d{2}\b/)?.[0] || String(new Date().getFullYear());
-    const created: Sketchbook = {
+    const draft: Partial<Sketchbook> & { title: string } = {
       id: generateId('sb'),
       slug: slugify(title),
       title,
@@ -132,43 +139,63 @@ export const StudioModal: React.FC<StudioModalProps> = ({
       pages: [],
       createdAt: Date.now(),
     };
-    onChange({ ...data, sketchbooks: [created, ...data.sketchbooks] });
-    setSelectedSbId(created.id);
-    setNewSbTitle('');
-    setCreatingSb(false);
-    setConfirmDeleteSb(false);
-    onNotify(`Created "${title}". Upload drawings or a custom cover anytime.`);
+    try {
+      const created = await createSketchbookRemote(draft);
+      onChange({ ...data, sketchbooks: [created, ...data.sketchbooks] });
+      setSelectedSbId(created.id);
+      setNewSbTitle('');
+      setCreatingSb(false);
+      setConfirmDeleteSb(false);
+      onNotify(`Created "${created.title}" on lily R2 — live at its own URL.`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not create sketchbook.');
+    }
   };
 
-  const handleDeleteSketchbook = (id: string) => {
-    const remaining = data.sketchbooks.filter((s) => s.id !== id);
-    onChange({ ...data, sketchbooks: remaining });
-    setSelectedSbId(remaining[0]?.id || '');
-    setConfirmDeleteSb(false);
-    onNotify('Sketchbook deleted.');
+  const handleDeleteSketchbook = async (id: string) => {
+    const target = data.sketchbooks.find((s) => s.id === id);
+    if (!target) return;
+    const slug = getSketchbookSlug(target);
+    const token = unlockTokens[target.id];
+    try {
+      await deleteSketchbookRemote(slug, token);
+      const remaining = data.sketchbooks.filter((s) => s.id !== id);
+      onChange({ ...data, sketchbooks: remaining });
+      setSelectedSbId(remaining[0]?.id || '');
+      setConfirmDeleteSb(false);
+      onNotify('Sketchbook deleted from cloud.');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unlock this sketchbook before deleting.');
+    }
   };
 
   const handleCoverUpload = async (file: File) => {
     if (!activeBook) return;
     try {
-      const processed = await processImageFile(file, 1400, 0.88);
-      updateSketchbook({ ...activeBook, coverUrl: processed.dataUrl, coverRotation: 0 });
-      onNotify('Cover updated.');
+      onNotify('Uploading cover to lily R2…');
+      const slug = getSketchbookSlug(activeBook);
+      const token = unlockTokens[activeBook.id];
+      const uploaded = await uploadImageToR2(file, { scope: slug, kind: 'cover', token, maxDimension: 1400 });
+      updateSketchbook({ ...activeBook, coverUrl: uploaded.url, coverRotation: 0 });
+      onNotify('Cover uploaded & saved publicly.');
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Failed to load cover.');
+      onNotify(err instanceof Error ? err.message : 'Failed to upload cover.');
     }
   };
 
   const handleAddPages = async (files: FileList) => {
     if (!activeBook) return;
     try {
-      const added = await filesToSketchbookPages(files, uploadMode);
+      onNotify('Uploading drawings to lily R2…');
+      const slug = getSketchbookSlug(activeBook);
+      const token = unlockTokens[activeBook.id];
+      const added = await uploadFilesToSketchbookPages(files, uploadMode, slug, token);
       if (added.length === 0) {
         onNotify('Select image files (PNG, JPG, or WebP).');
         return;
       }
       updateSketchbook({ ...activeBook, pages: [...activeBook.pages, ...added] });
-      onNotify(`Uploaded ${added.length} drawing${added.length === 1 ? '' : 's'} to "${activeBook.title}".`);
+      onNotify(`Uploaded ${added.length} drawing${added.length === 1 ? '' : 's'} to lily R2.`);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Could not upload pages.');
     }
@@ -360,9 +387,10 @@ export const StudioModal: React.FC<StudioModalProps> = ({
                     if (!file) return;
                     try {
                       const imported = await parseImportedSketchbook(file);
-                      onChange({ ...data, sketchbooks: [imported, ...data.sketchbooks] });
-                      setSelectedSbId(imported.id);
-                      onNotify(`Imported "${imported.title}" sketchbook.`);
+                      const created = await createSketchbookRemote(imported);
+                      onChange({ ...data, sketchbooks: [created, ...data.sketchbooks] });
+                      setSelectedSbId(created.id);
+                      onNotify(`Imported "${created.title}" to lily R2.`);
                     } catch (err) {
                       onNotify(err instanceof Error ? err.message : 'Invalid sketchbook file.');
                     }
@@ -378,7 +406,7 @@ export const StudioModal: React.FC<StudioModalProps> = ({
                 </button>
 
                 {creatingSb && (
-                  <form className="inline-card" onSubmit={handleCreateSketchbook}>
+                  <form className="inline-card" onSubmit={(e) => void handleCreateSketchbook(e)}>
                     <label className="field">
                       <span className="field__label">Title</span>
                       <input
@@ -449,7 +477,7 @@ export const StudioModal: React.FC<StudioModalProps> = ({
                           <span className="truncate">{sb.title}</span>
                         </div>
                         <div className="small-copy muted">
-                          {sb.subtitle} · {sb.pages.length} uploads
+                          {sb.subtitle} · {sb.pageCount ?? sb.pages.length} uploads
                         </div>
                       </div>
                     </button>
@@ -598,10 +626,7 @@ export const StudioModal: React.FC<StudioModalProps> = ({
                           <button
                             type="button"
                             className="btn-secondary"
-                            onClick={() => {
-                              exportSingleSketchbookJson(activeBook);
-                              onNotify(`Saved "${activeBook.title}" sketchbook.`);
-                            }}
+                            onClick={() => onSaveSketchbook(activeBook)}
                           >
                             <Download size={13} strokeWidth={1.6} />
                             Save sketchbook
@@ -639,7 +664,7 @@ export const StudioModal: React.FC<StudioModalProps> = ({
                               <button
                                 type="button"
                                 className="btn-danger-solid"
-                                onClick={() => handleDeleteSketchbook(activeBook.id)}
+                                onClick={() => void handleDeleteSketchbook(activeBook.id)}
                               >
                                 Confirm delete
                               </button>
@@ -687,7 +712,7 @@ export const StudioModal: React.FC<StudioModalProps> = ({
                       <UploadDropzone
                         onFiles={(files) => void handleAddPages(files)}
                         label="Click or drop drawings into this sketchbook"
-                        hint="Select multiple scans or photos at once. Saved privately in your browser."
+                        hint="Select multiple scans or photos at once. Uploaded straight to Cloudflare R2 and live at this book's URL."
                       />
                     </div>
 
@@ -884,8 +909,14 @@ export const StudioModal: React.FC<StudioModalProps> = ({
                         onFiles={async (files) => {
                           const file = files[0];
                           if (!file) return;
-                          const processed = await processImageFile(file, 1600, 0.88);
-                          setArtImageUrl(processed.dataUrl);
+                          try {
+                            onNotify('Uploading artwork to lily R2…');
+                            const uploaded = await uploadImageToR2(file, { scope: 'public', kind: 'page', maxDimension: 1600 });
+                            setArtImageUrl(uploaded.url);
+                            onNotify('Artwork uploaded.');
+                          } catch (err) {
+                            onNotify(err instanceof Error ? err.message : 'Upload failed.');
+                          }
                         }}
                       />
                     )}
@@ -1098,14 +1129,19 @@ export const StudioModal: React.FC<StudioModalProps> = ({
                     hidden
                     onChange={async (e) => {
                       const file = e.target.files?.[0];
-                      if (!file) return;
-                      const processed = await processImageFile(file, 1200, 0.86);
-                      onChange({
-                        ...data,
-                        profile: { ...data.profile, aboutPhotoUrl: processed.dataUrl },
-                      });
                       e.target.value = '';
-                      onNotify('Studio photo updated.');
+                      if (!file) return;
+                      try {
+                        onNotify('Uploading studio photo to lily R2…');
+                        const uploaded = await uploadImageToR2(file, { scope: 'public', kind: 'page', maxDimension: 1200 });
+                        onChange({
+                          ...data,
+                          profile: { ...data.profile, aboutPhotoUrl: uploaded.url },
+                        });
+                        onNotify('Studio photo updated.');
+                      } catch (err) {
+                        onNotify(err instanceof Error ? err.message : 'Upload failed.');
+                      }
                     }}
                   />
                   <button
@@ -1396,9 +1432,10 @@ export const StudioModal: React.FC<StudioModalProps> = ({
               <div className="inline-card stack-sm">
                 <h3 className="subhead">Local browser storage</h3>
                 <p className="body-copy muted">
-                  All uploaded drawings, covers, profile edits, and inquiries are saved directly in
-                  your browser using IndexedDB—so everything stays intact when you refresh. Export a
-                  backup anytime to save a copy or move your archive to another device.
+                  All sketchbooks, drawings, covers, profile edits, and inquiries are stored in
+                  your private <strong>lily</strong> Cloudflare R2 bucket via Cloudflare Workers—so
+                  every shareable sketchbook URL works live on any device, and locked sketchbooks
+                  are enforced on the server.
                 </p>
                 <div className="row-actions">
                   <button

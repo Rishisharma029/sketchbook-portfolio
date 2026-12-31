@@ -188,7 +188,7 @@ export const SketchbooksView: React.FC<SketchbooksViewProps> = ({
                   <div className="sketchbook-card__sub">
                     {book.subtitle}
                     {isLocked && !isUnlockedSession
-                      ? ' · Locked'
+                      ? ` · Locked${book.pageCount ? ` (${book.pageCount})` : ''}`
                       : spreadCount > 0
                         ? ` · ${spreadCount} pp.`
                         : ' · Empty'}

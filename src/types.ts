@@ -33,6 +33,7 @@ export interface Sketchbook {
   coverRotation?: number;
   paperNote?: string;
   pages: SketchbookPage[];
+  pageCount?: number; // server-reported count even when locked pages are omitted
   description?: string;
   locked?: boolean;
   passwordHash?: string;

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type {
   ActiveSection,
   Artwork,
@@ -7,7 +7,6 @@ import type {
   Sketchbook,
 } from './types';
 import {
-  exportSingleSketchbookJson,
   generateId,
   getSketchbookSlug,
   getSketchbookUrl,
@@ -15,6 +14,18 @@ import {
   resetPortfolio,
   savePortfolio,
 } from './db';
+import {
+  exportSketchbookRemote,
+  fetchPortfolioRemote,
+  fetchSketchbookRemote,
+  lockSketchbookRemote,
+  removeLockRemote,
+  submitInquiryRemote,
+  subscribeNewsletterRemote,
+  syncPortfolioMetaRemote,
+  unlockSketchbookRemote,
+  updateSketchbookRemote,
+} from './api';
 import { Sidebar } from './components/Sidebar';
 import {
   AboutView,
@@ -53,7 +64,8 @@ export const App: React.FC = () => {
   const [data, setData] = useState<PortfolioData | null>(null);
   const [activeSection, setActiveSection] = useState<ActiveSection>(() => parseHash().section);
   const [openBookRef, setOpenBookRef] = useState<string | null>(() => parseHash().bookRef);
-  const [unlockedBookIds, setUnlockedBookIds] = useState<string[]>([]);
+  // Server-issued HMAC unlock tokens keyed by sketchbook id (kept in memory only)
+  const [unlockTokens, setUnlockTokens] = useState<Record<string, string>>({});
   const [lockModal, setLockModal] = useState<{
     bookId: string;
     mode: LockModalMode;
@@ -76,6 +88,10 @@ export const App: React.FC = () => {
     }
   });
 
+  const hydratedFromCloud = useRef(false);
+  const metaSyncTimer = useRef<number | null>(null);
+  const bookSyncTimers = useRef<Record<string, number>>({});
+
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     try {
@@ -87,8 +103,43 @@ export const App: React.FC = () => {
 
   const toggleTheme = () => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
 
+  const notify = (msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => {
+      setToast((current) => (current === msg ? null : current));
+    }, 3400);
+  };
+
+  // Load live cloud portfolio from lily R2 Worker (with local IndexedDB fallback offline)
   useEffect(() => {
-    void loadPortfolio().then((loaded) => setData(loaded));
+    let cancelled = false;
+    void (async () => {
+      try {
+        const remote = await fetchPortfolioRemote();
+        if (!cancelled && remote) {
+          hydratedFromCloud.current = true;
+          setData(remote);
+          return;
+        }
+      } catch {
+        // Fall back to local cache if offline
+      }
+      const local = await loadPortfolio();
+      if (!cancelled) setData(local);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    const onHashChange = () => {
+      const parsed = parseHash();
+      setActiveSection(parsed.section);
+      setOpenBookRef(parsed.bookRef);
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
   const findBook = (ref: string | null): Sketchbook | null => {
@@ -100,16 +151,6 @@ export const App: React.FC = () => {
       ) || null
     );
   };
-
-  useEffect(() => {
-    const onHashChange = () => {
-      const parsed = parseHash();
-      setActiveSection(parsed.section);
-      setOpenBookRef(parsed.bookRef);
-    };
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
-  }, []);
 
   useEffect(() => {
     if (!data) return;
@@ -126,26 +167,40 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (!data || !openBookRef) return;
     const target = findBook(openBookRef);
-    if (target?.locked && !unlockedBookIds.includes(target.id)) {
+    if (target?.locked && !unlockTokens[target.id]) {
       setOpenBookRef(null);
       setLockModal({ bookId: target.id, mode: 'unlock', afterUnlock: 'open' });
     }
-  }, [data, openBookRef, unlockedBookIds]);
+  }, [data, openBookRef, unlockTokens]);
 
   useEffect(() => {
     if (!data) return;
     document.title = `${data.profile.artistName} — Sketchbooks & Art Portfolio`;
     const timer = window.setTimeout(() => {
       void savePortfolio(data);
-    }, 180);
+    }, 240);
     return () => window.clearTimeout(timer);
   }, [data]);
 
-  const notify = (msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => {
-      setToast((current) => (current === msg ? null : current));
-    }, 3200);
+  const scheduleMetaSync = (next: PortfolioData) => {
+    if (!hydratedFromCloud.current) return;
+    if (metaSyncTimer.current) window.clearTimeout(metaSyncTimer.current);
+    metaSyncTimer.current = window.setTimeout(() => {
+      void syncPortfolioMetaRemote({
+        profile: next.profile,
+        collections: next.collections,
+        cv: next.cv,
+        inquiries: next.inquiries,
+        newsletterSubscribers: next.newsletterSubscribers,
+      }).catch((err) => {
+        notify(err instanceof Error ? err.message : 'Cloud sync failed.');
+      });
+    }, 450);
+  };
+
+  const handleDataChange = (next: PortfolioData) => {
+    setData(next);
+    scheduleMetaSync(next);
   };
 
   if (!data) {
@@ -156,15 +211,16 @@ export const App: React.FC = () => {
     );
   }
 
+  const unlockedBookIds = Object.keys(unlockTokens);
   const openBook = findBook(openBookRef);
   const lockModalBook = lockModal
     ? data.sketchbooks.find((s) => s.id === lockModal.bookId) || null
     : null;
 
   const isLockedForSession = (book: Sketchbook) =>
-    Boolean(book.locked) && !unlockedBookIds.includes(book.id);
+    Boolean(book.locked) && !unlockTokens[book.id];
 
-  const handleOpenBook = (id: string) => {
+  const handleOpenBook = async (id: string) => {
     const target = findBook(id);
     if (!target) return;
     if (isLockedForSession(target)) {
@@ -172,6 +228,34 @@ export const App: React.FC = () => {
       return;
     }
     setOpenBookRef(getSketchbookSlug(target));
+    // Refresh unlocked cloud book so we always show latest pages from lily R2
+    if (hydratedFromCloud.current) {
+      try {
+        const fresh = await fetchSketchbookRemote(
+          getSketchbookSlug(target),
+          unlockTokens[target.id]
+        );
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                sketchbooks: prev.sketchbooks.map((s) => (s.id === fresh.id ? fresh : s)),
+              }
+            : prev
+        );
+      } catch {
+        // If server rejected token, clear it and prompt unlock
+        if (target.locked) {
+          setUnlockTokens((prev) => {
+            const copy = { ...prev };
+            delete copy[target.id];
+            return copy;
+          });
+          setOpenBookRef(null);
+          setLockModal({ bookId: target.id, mode: 'unlock', afterUnlock: 'open' });
+        }
+      }
+    }
   };
 
   const handleShareBook = async (book: Sketchbook) => {
@@ -184,13 +268,21 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleSaveBook = (book: Sketchbook) => {
+  const handleSaveBook = async (book: Sketchbook) => {
     if (isLockedForSession(book)) {
       setLockModal({ bookId: book.id, mode: 'unlock', afterUnlock: 'save' });
       return;
     }
-    exportSingleSketchbookJson(book);
-    notify(`Saved "${book.title}" sketchbook.`);
+    try {
+      await exportSketchbookRemote(
+        getSketchbookSlug(book),
+        book.title,
+        unlockTokens[book.id]
+      );
+      notify(`Saved "${book.title}" sketchbook.`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not save sketchbook.');
+    }
   };
 
   const handleToggleLockBook = (book: Sketchbook) => {
@@ -198,9 +290,25 @@ export const App: React.FC = () => {
       setLockModal({ bookId: book.id, mode: 'set' });
       return;
     }
-    if (unlockedBookIds.includes(book.id)) {
-      // Immediately re-lock this sketchbook for the current session
-      setUnlockedBookIds((prev) => prev.filter((id) => id !== book.id));
+    if (unlockTokens[book.id]) {
+      // Immediately clear server token & strip pages from memory so it's truly re-locked
+      setUnlockTokens((prev) => {
+        const copy = { ...prev };
+        delete copy[book.id];
+        return copy;
+      });
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              sketchbooks: prev.sketchbooks.map((s) =>
+                s.id === book.id
+                  ? { ...s, pageCount: s.pages.length || s.pageCount, pages: [] }
+                  : s
+              ),
+            }
+          : prev
+      );
       if (openBook?.id === book.id) setOpenBookRef(null);
       notify(`Locked "${book.title}".`);
     } else {
@@ -213,23 +321,47 @@ export const App: React.FC = () => {
       prev
         ? {
             ...prev,
-            sketchbooks: prev.sketchbooks.map((s) => (s.id === updated.id ? updated : s)),
+            sketchbooks: prev.sketchbooks.map((s) =>
+              s.id === updated.id ? { ...updated, pageCount: updated.pages.length } : s
+            ),
           }
         : prev
     );
+
+    if (!hydratedFromCloud.current) return;
+    if (bookSyncTimers.current[updated.id]) {
+      window.clearTimeout(bookSyncTimers.current[updated.id]);
+    }
+    const token = unlockTokens[updated.id];
+    bookSyncTimers.current[updated.id] = window.setTimeout(() => {
+      void updateSketchbookRemote(updated, token).catch((err) => {
+        notify(err instanceof Error ? err.message : 'Could not sync sketchbook to lily R2.');
+      });
+    }, 350);
   };
 
-  const handleSubmitInquiry = (inquiry: Omit<CommissionInquiry, 'id' | 'createdAt'>) => {
-    const record: CommissionInquiry = {
-      ...inquiry,
-      id: generateId('inq'),
-      createdAt: Date.now(),
-    };
-    setData((prev) => (prev ? { ...prev, inquiries: [record, ...prev.inquiries] } : prev));
-    notify('Inquiry saved to Studio inbox.');
+  const handleSubmitInquiry = async (inquiry: Omit<CommissionInquiry, 'id' | 'createdAt'>) => {
+    try {
+      const record = await submitInquiryRemote(inquiry);
+      setData((prev) => (prev ? { ...prev, inquiries: [record, ...prev.inquiries] } : prev));
+      notify('Inquiry saved to Studio inbox.');
+    } catch {
+      const record: CommissionInquiry = {
+        ...inquiry,
+        id: generateId('inq'),
+        createdAt: Date.now(),
+      };
+      setData((prev) => (prev ? { ...prev, inquiries: [record, ...prev.inquiries] } : prev));
+      notify('Inquiry saved locally.');
+    }
   };
 
-  const handleSubscribe = (email: string) => {
+  const handleSubscribe = async (email: string) => {
+    try {
+      await subscribeNewsletterRemote(email);
+    } catch {
+      // fall through to local state
+    }
     setData((prev) => {
       if (!prev) return prev;
       if (prev.newsletterSubscribers.includes(email)) return prev;
@@ -240,7 +372,7 @@ export const App: React.FC = () => {
 
   const handleReset = async () => {
     const fresh = await resetPortfolio();
-    setUnlockedBookIds([]);
+    setUnlockTokens({});
     setData(fresh);
     notify('Starter portfolio restored.');
   };
@@ -271,9 +403,9 @@ export const App: React.FC = () => {
             sketchbooks={data.sketchbooks}
             unlockedBookIds={unlockedBookIds}
             visitorMode={data.visitorMode}
-            onOpenBook={handleOpenBook}
+            onOpenBook={(id) => void handleOpenBook(id)}
             onShareBook={(book) => void handleShareBook(book)}
-            onSaveBook={handleSaveBook}
+            onSaveBook={(book) => void handleSaveBook(book)}
             onToggleLockBook={handleToggleLockBook}
             onQuickCreateBook={() =>
               setStudioState({ open: true, tab: 'sketchbooks', sketchbookId: '__new__' })
@@ -323,7 +455,7 @@ export const App: React.FC = () => {
             profile={data.profile}
             prefillArtwork={prefillArtwork}
             onClearPrefill={() => setPrefillArtwork(null)}
-            onSubmitInquiry={handleSubmitInquiry}
+            onSubmitInquiry={(inq) => void handleSubmitInquiry(inq)}
             onNotify={notify}
           />
         )}
@@ -332,11 +464,12 @@ export const App: React.FC = () => {
       {openBook && !isLockedForSession(openBook) && (
         <SketchbookReader
           sketchbook={openBook}
+          unlockToken={unlockTokens[openBook.id]}
           visitorMode={data.visitorMode}
           theme={theme}
           onToggleTheme={toggleTheme}
           onClose={() => setOpenBookRef(null)}
-          onSaveSketchbook={() => handleSaveBook(openBook)}
+          onSaveSketchbook={() => void handleSaveBook(openBook)}
           onLockAction={() => handleToggleLockBook(openBook)}
           onUpdateSketchbook={handleUpdateSketchbook}
           onNotify={notify}
@@ -346,11 +479,14 @@ export const App: React.FC = () => {
       {studioState.open && (
         <StudioModal
           data={data}
+          unlockTokens={unlockTokens}
           initialTab={studioState.tab}
           initialSketchbookId={studioState.sketchbookId}
           onClose={() => setStudioState((s) => ({ ...s, open: false }))}
-          onChange={(next) => setData(next)}
-          onOpenSketchbook={handleOpenBook}
+          onChange={handleDataChange}
+          onUpdateSketchbook={handleUpdateSketchbook}
+          onSaveSketchbook={(book) => void handleSaveBook(book)}
+          onOpenSketchbook={(id) => void handleOpenBook(id)}
           onLockSketchbook={(book, mode) =>
             setLockModal({ bookId: book.id, mode })
           }
@@ -365,40 +501,82 @@ export const App: React.FC = () => {
           mode={lockModal.mode}
           actionLabel={lockModal.afterUnlock || 'open'}
           onClose={() => setLockModal(null)}
-          onSetLock={(passwordHash, hint) => {
-            handleUpdateSketchbook({
-              ...lockModalBook,
-              locked: true,
-              passwordHash,
-              passwordHint: hint || undefined,
+          onSetLock={async (passcode, hint) => {
+            const slug = getSketchbookSlug(lockModalBook);
+            await lockSketchbookRemote(slug, passcode, hint, unlockTokens[lockModalBook.id]);
+            setUnlockTokens((prev) => {
+              const copy = { ...prev };
+              delete copy[lockModalBook.id];
+              return copy;
             });
-            setUnlockedBookIds((prev) => prev.filter((id) => id !== lockModalBook.id));
+            setData((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    sketchbooks: prev.sketchbooks.map((s) =>
+                      s.id === lockModalBook.id
+                        ? {
+                            ...s,
+                            locked: true,
+                            passwordHint: hint || undefined,
+                            pageCount: s.pages.length || s.pageCount,
+                            pages: [],
+                          }
+                        : s
+                    ),
+                  }
+                : prev
+            );
             if (openBook?.id === lockModalBook.id) setOpenBookRef(null);
             setLockModal(null);
-            notify(`"${lockModalBook.title}" is now locked.`);
+            notify(`"${lockModalBook.title}" is now locked on the server.`);
           }}
-          onUnlockSuccess={() => {
+          onUnlock={async (passcode) => {
+            const slug = getSketchbookSlug(lockModalBook);
             const action = lockModal.afterUnlock || 'open';
-            setUnlockedBookIds((prev) =>
-              prev.includes(lockModalBook.id) ? prev : [...prev, lockModalBook.id]
+            const res = await unlockSketchbookRemote(slug, passcode);
+            if (res.token) {
+              setUnlockTokens((prev) => ({ ...prev, [lockModalBook.id]: res.token! }));
+            }
+            setData((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    sketchbooks: prev.sketchbooks.map((s) =>
+                      s.id === lockModalBook.id ? res.sketchbook : s
+                    ),
+                  }
+                : prev
             );
             setLockModal(null);
             if (action === 'save') {
-              exportSingleSketchbookJson(lockModalBook);
+              await exportSketchbookRemote(slug, lockModalBook.title, res.token);
               notify(`Unlocked & saved "${lockModalBook.title}".`);
             } else {
-              setOpenBookRef(getSketchbookSlug(lockModalBook));
+              setOpenBookRef(slug);
               notify(`Unlocked "${lockModalBook.title}".`);
             }
           }}
-          onRemoveLock={() => {
-            handleUpdateSketchbook({
-              ...lockModalBook,
-              locked: false,
-              passwordHash: undefined,
-              passwordHint: undefined,
+          onRemoveLock={async (passcode) => {
+            const slug = getSketchbookSlug(lockModalBook);
+            const unlockedBook = await removeLockRemote(slug, passcode);
+            setUnlockTokens((prev) => {
+              const copy = { ...prev };
+              delete copy[lockModalBook.id];
+              return copy;
             });
-            setUnlockedBookIds((prev) => prev.filter((id) => id !== lockModalBook.id));
+            setData((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    sketchbooks: prev.sketchbooks.map((s) =>
+                      s.id === lockModalBook.id
+                        ? unlockedBook || { ...s, locked: false, passwordHint: undefined }
+                        : s
+                    ),
+                  }
+                : prev
+            );
             setLockModal(null);
             notify(`Lock removed from "${lockModalBook.title}".`);
           }}
@@ -409,7 +587,7 @@ export const App: React.FC = () => {
         <NewsletterModal
           description={data.profile.newsletterText}
           onClose={() => setNewsletterOpen(false)}
-          onSubscribe={handleSubscribe}
+          onSubscribe={(email) => void handleSubscribe(email)}
         />
       )}
 

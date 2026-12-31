@@ -1,18 +1,17 @@
 import React, { useState } from 'react';
 import { Lock, LockOpen, X, Eye, EyeOff } from 'lucide-react';
 import type { Sketchbook } from '../types';
-import { hashPasscode } from '../db';
 
 export type LockModalMode = 'set' | 'unlock' | 'remove';
 
 interface LockModalProps {
   sketchbook: Sketchbook;
   mode: LockModalMode;
-  actionLabel?: string; // e.g. 'open' | 'save'
+  actionLabel?: string; // 'open' | 'save'
   onClose: () => void;
-  onSetLock: (passwordHash: string, hint: string) => void;
-  onUnlockSuccess: () => void;
-  onRemoveLock: () => void;
+  onSetLock: (passcode: string, hint: string) => Promise<void>;
+  onUnlock: (passcode: string) => Promise<void>;
+  onRemoveLock: (passcode: string) => Promise<void>;
 }
 
 export const LockModal: React.FC<LockModalProps> = ({
@@ -21,7 +20,7 @@ export const LockModal: React.FC<LockModalProps> = ({
   actionLabel = 'open',
   onClose,
   onSetLock,
-  onUnlockSuccess,
+  onUnlock,
   onRemoveLock,
 }) => {
   const [passcode, setPasscode] = useState('');
@@ -52,22 +51,17 @@ export const LockModal: React.FC<LockModalProps> = ({
           setError('Passcodes do not match.');
           return;
         }
-        const hash = await hashPasscode(cleaned);
-        onSetLock(hash, hint.trim());
-        return;
-      }
-
-      const attemptHash = await hashPasscode(cleaned);
-      if (attemptHash !== sketchbook.passwordHash) {
-        setError('Incorrect passcode. Please try again.');
+        await onSetLock(cleaned, hint.trim());
         return;
       }
 
       if (mode === 'remove') {
-        onRemoveLock();
+        await onRemoveLock(cleaned);
       } else {
-        onUnlockSuccess();
+        await onUnlock(cleaned);
       }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Incorrect passcode. Please try again.');
     } finally {
       setBusy(false);
     }
@@ -82,9 +76,9 @@ export const LockModal: React.FC<LockModalProps> = ({
 
   const description =
     mode === 'set'
-      ? `Set a passcode for "${sketchbook.title}". Visitors will need this passcode to view or save its pages.`
+      ? `Protect "${sketchbook.title}" on the server. Anyone visiting its URL will need this passcode to view, save, or edit its pages.`
       : mode === 'remove'
-        ? `Enter the current passcode to permanently unlock "${sketchbook.title}".`
+        ? `Enter the current passcode to permanently unlock "${sketchbook.title}" on the server.`
         : `Enter the passcode to ${actionLabel} "${sketchbook.title}".`;
 
   return (
@@ -184,17 +178,19 @@ export const LockModal: React.FC<LockModalProps> = ({
           )}
 
           <div className="modal-actions row-actions" style={{ justifyContent: 'flex-end' }}>
-            <button type="button" className="btn-secondary" onClick={onClose}>
+            <button type="button" className="btn-secondary" onClick={onClose} disabled={busy}>
               Cancel
             </button>
             <button type="submit" className="btn-primary" disabled={busy}>
-              {mode === 'set'
-                ? 'Lock sketchbook'
-                : mode === 'remove'
-                  ? 'Remove lock'
-                  : actionLabel === 'save'
-                    ? 'Unlock & Save'
-                    : 'Unlock & Open'}
+              {busy
+                ? 'Verifying…'
+                : mode === 'set'
+                  ? 'Lock sketchbook'
+                  : mode === 'remove'
+                    ? 'Remove lock'
+                    : actionLabel === 'save'
+                      ? 'Unlock & Save'
+                      : 'Unlock & Open'}
             </button>
           </div>
         </form>

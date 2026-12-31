@@ -26,12 +26,14 @@ import {
   Moon,
 } from 'lucide-react';
 import type { Sketchbook, SketchbookPage, PageMode } from '../types';
-import { filesToSketchbookPages, getSketchbookUrl } from '../db';
+import { getSketchbookSlug, getSketchbookUrl } from '../db';
+import { uploadFilesToSketchbookPages } from '../api';
 import { playPageFlipSound } from '../sound';
 import { BookCover } from './BookCover';
 
 interface SketchbookReaderProps {
   sketchbook: Sketchbook;
+  unlockToken?: string;
   visitorMode: boolean;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
@@ -111,6 +113,7 @@ function buildSpreads(pages: SketchbookPage[]): { spreads: SpreadSlot[]; totalPa
 
 export const SketchbookReader: React.FC<SketchbookReaderProps> = ({
   sketchbook,
+  unlockToken,
   visitorMode,
   theme,
   onToggleTheme,
@@ -258,14 +261,20 @@ export const SketchbookReader: React.FC<SketchbookReaderProps> = ({
 
   const handleUploadFiles = async (files: FileList | File[]) => {
     try {
-      const added = await filesToSketchbookPages(files, uploadMode);
+      onNotify('Uploading drawing(s) to cloud…');
+      const added = await uploadFilesToSketchbookPages(
+        files,
+        uploadMode,
+        getSketchbookSlug(sketchbook),
+        unlockToken
+      );
       if (added.length === 0) {
         onNotify('Please select image files (PNG, JPG, or WebP).');
         return;
       }
       const nextPages = [...sketchbook.pages, ...added];
       onUpdateSketchbook({ ...sketchbook, pages: nextPages });
-      onNotify(`Added ${added.length} drawing${added.length === 1 ? '' : 's'} to sketchbook.`);
+      onNotify(`Uploaded ${added.length} drawing${added.length === 1 ? '' : 's'} — live everywhere.`);
       if (currentIdx === 0 || spreads[currentIdx]?.kind === 'empty') {
         const nextBuilt = buildSpreads(nextPages);
         setCurrentIdx(Math.max(1, nextBuilt.spreads.length - 1));
