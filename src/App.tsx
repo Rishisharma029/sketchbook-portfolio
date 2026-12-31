@@ -7,7 +7,6 @@ import type {
   Sketchbook,
 } from './types';
 import {
-  generateId,
   getSketchbookSlug,
   getSketchbookUrl,
   loadPortfolio,
@@ -15,8 +14,10 @@ import {
   savePortfolio,
 } from './db';
 import {
+  adminLoginRemote,
   exportSketchbookRemote,
   fetchPortfolioRemote,
+  fetchPrivateInboxRemote,
   fetchSketchbookRemote,
   lockSketchbookRemote,
   removeLockRemote,
@@ -25,6 +26,7 @@ import {
   syncPortfolioMetaRemote,
   unlockSketchbookRemote,
   updateSketchbookRemote,
+  verifyAdminRemote,
 } from './api';
 import { Sidebar } from './components/Sidebar';
 import {
@@ -38,6 +40,9 @@ import { SketchbookReader } from './components/SketchbookReader';
 import { StudioModal, type StudioTab } from './components/StudioModal';
 import { NewsletterModal } from './components/NewsletterModal';
 import { LockModal, type LockModalMode } from './components/LockModal';
+import { AdminLoginModal } from './components/AdminLoginModal';
+
+const ADMIN_STORAGE_KEY = 'lily_admin_token';
 
 const VALID_SECTIONS: ActiveSection[] = [
   'collections',
@@ -64,8 +69,19 @@ export const App: React.FC = () => {
   const [data, setData] = useState<PortfolioData | null>(null);
   const [activeSection, setActiveSection] = useState<ActiveSection>(() => parseHash().section);
   const [openBookRef, setOpenBookRef] = useState<string | null>(() => parseHash().bookRef);
-  // Server-issued HMAC unlock tokens keyed by sketchbook id (kept in memory only)
+
+  // Two-tier auth state: Admin session token + per-sketchbook unlock tokens
+  const [adminToken, setAdminToken] = useState<string>(() => {
+    try {
+      return localStorage.getItem(ADMIN_STORAGE_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [adminVerified, setAdminVerified] = useState(false);
+  const [showAdminLogin, setShowAdminLogin] = useState(false);
   const [unlockTokens, setUnlockTokens] = useState<Record<string, string>>({});
+
   const [lockModal, setLockModal] = useState<{
     bookId: string;
     mode: LockModalMode;
@@ -110,7 +126,7 @@ export const App: React.FC = () => {
     }, 3400);
   };
 
-  // Load live cloud portfolio from lily R2 Worker (with local IndexedDB fallback offline)
+  // Load live cloud index from the unified Worker + R2 bucket
   useEffect(() => {
     let cancelled = false;
     void (async () => {
@@ -122,15 +138,52 @@ export const App: React.FC = () => {
           return;
         }
       } catch {
-        // Fall back to local cache if offline
+        // Fallback offline
       }
       const local = await loadPortfolio();
-      if (!cancelled) setData(local);
+      if (!cancelled) setData({ ...local, visitorMode: true });
     })();
     return () => {
       cancelled = true;
     };
   }, []);
+
+  // Verify any saved admin session token on load
+  useEffect(() => {
+    if (!adminToken) {
+      setAdminVerified(false);
+      return;
+    }
+    let cancelled = false;
+    void verifyAdminRemote(adminToken).then((ok) => {
+      if (cancelled) return;
+      if (ok) {
+        setAdminVerified(true);
+        setData((prev) => (prev ? { ...prev, visitorMode: false } : prev));
+        // Hydrate private Inbox for signed-in admin
+        void fetchPrivateInboxRemote(adminToken)
+          .then(({ inquiries, subscribers }) => {
+            if (!cancelled) {
+              setData((prev) =>
+                prev ? { ...prev, inquiries, newsletterSubscribers: subscribers } : prev
+              );
+            }
+          })
+          .catch(() => {});
+      } else {
+        setAdminVerified(false);
+        setAdminToken('');
+        try {
+          localStorage.removeItem(ADMIN_STORAGE_KEY);
+        } catch {
+          // ignore
+        }
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [adminToken]);
 
   useEffect(() => {
     const onHashChange = () => {
@@ -163,15 +216,39 @@ export const App: React.FC = () => {
     }
   }, [activeSection, openBookRef, data]);
 
-  // If user lands directly on a locked sketchbook via share URL, gate it immediately
+  // Deep-link loader: fetches book.json for unlocked books, or prompts Unlock modal if locked
   useEffect(() => {
     if (!data || !openBookRef) return;
     const target = findBook(openBookRef);
-    if (target?.locked && !unlockTokens[target.id]) {
+    if (!target) return;
+    if (target.locked && !adminVerified && !unlockTokens[target.id]) {
       setOpenBookRef(null);
       setLockModal({ bookId: target.id, mode: 'unlock', afterUnlock: 'open' });
+      return;
     }
-  }, [data, openBookRef, unlockTokens]);
+    if (hydratedFromCloud.current && target.pages.length === 0 && (target.pageCount ?? 0) > 0) {
+      void fetchSketchbookRemote(getSketchbookSlug(target), {
+        adminToken: adminVerified ? adminToken : undefined,
+        unlockToken: unlockTokens[target.id],
+      })
+        .then((fresh) => {
+          setData((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  sketchbooks: prev.sketchbooks.map((s) => (s.id === fresh.id ? fresh : s)),
+                }
+              : prev
+          );
+        })
+        .catch(() => {
+          if (target.locked) {
+            setOpenBookRef(null);
+            setLockModal({ bookId: target.id, mode: 'unlock', afterUnlock: 'open' });
+          }
+        });
+    }
+  }, [data, openBookRef, adminVerified, adminToken, unlockTokens]);
 
   useEffect(() => {
     if (!data) return;
@@ -183,16 +260,17 @@ export const App: React.FC = () => {
   }, [data]);
 
   const scheduleMetaSync = (next: PortfolioData) => {
-    if (!hydratedFromCloud.current) return;
+    if (!hydratedFromCloud.current || !adminVerified || !adminToken) return;
     if (metaSyncTimer.current) window.clearTimeout(metaSyncTimer.current);
     metaSyncTimer.current = window.setTimeout(() => {
-      void syncPortfolioMetaRemote({
-        profile: next.profile,
-        collections: next.collections,
-        cv: next.cv,
-        inquiries: next.inquiries,
-        newsletterSubscribers: next.newsletterSubscribers,
-      }).catch((err) => {
+      void syncPortfolioMetaRemote(
+        {
+          profile: next.profile,
+          collections: next.collections,
+          cv: next.cv,
+        },
+        adminToken
+      ).catch((err) => {
         notify(err instanceof Error ? err.message : 'Cloud sync failed.');
       });
     }, 450);
@@ -203,6 +281,54 @@ export const App: React.FC = () => {
     scheduleMetaSync(next);
   };
 
+  const openStudioOrLogin = (tab: StudioTab = 'sketchbooks', sketchbookId: string | null = null) => {
+    if (!adminVerified) {
+      setShowAdminLogin(true);
+      return;
+    }
+    setStudioState({ open: true, tab, sketchbookId });
+  };
+
+  const handleAdminLogin = async (passcode: string) => {
+    const token = await adminLoginRemote(passcode);
+    try {
+      localStorage.setItem(ADMIN_STORAGE_KEY, token);
+    } catch {
+      // ignore
+    }
+    setAdminToken(token);
+    setAdminVerified(true);
+    setShowAdminLogin(false);
+    setData((prev) => (prev ? { ...prev, visitorMode: false } : prev));
+    setStudioState({ open: true, tab: 'sketchbooks', sketchbookId: null });
+    notify('Signed in to Studio.');
+  };
+
+  const handleAdminSignOut = () => {
+    try {
+      localStorage.removeItem(ADMIN_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    setAdminToken('');
+    setAdminVerified(false);
+    setStudioState((s) => ({ ...s, open: false }));
+    setData((prev) =>
+      prev
+        ? {
+            ...prev,
+            visitorMode: true,
+            inquiries: [],
+            newsletterSubscribers: [],
+            sketchbooks: prev.sketchbooks.map((s) =>
+              s.locked && !unlockTokens[s.id] ? { ...s, pages: [] } : s
+            ),
+          }
+        : prev
+    );
+    notify('Signed out — back to clean Visitor view.');
+  };
+
   if (!data) {
     return (
       <div className="loading-screen">
@@ -211,14 +337,17 @@ export const App: React.FC = () => {
     );
   }
 
-  const unlockedBookIds = Object.keys(unlockTokens);
+  const effectiveVisitorMode = !adminVerified || data.visitorMode;
+  const unlockedBookIds = adminVerified
+    ? data.sketchbooks.filter((s) => s.locked).map((s) => s.id)
+    : Object.keys(unlockTokens);
   const openBook = findBook(openBookRef);
   const lockModalBook = lockModal
     ? data.sketchbooks.find((s) => s.id === lockModal.bookId) || null
     : null;
 
   const isLockedForSession = (book: Sketchbook) =>
-    Boolean(book.locked) && !unlockTokens[book.id];
+    Boolean(book.locked) && !adminVerified && !unlockTokens[book.id];
 
   const handleOpenBook = async (id: string) => {
     const target = findBook(id);
@@ -228,13 +357,12 @@ export const App: React.FC = () => {
       return;
     }
     setOpenBookRef(getSketchbookSlug(target));
-    // Refresh unlocked cloud book so we always show latest pages from lily R2
     if (hydratedFromCloud.current) {
       try {
-        const fresh = await fetchSketchbookRemote(
-          getSketchbookSlug(target),
-          unlockTokens[target.id]
-        );
+        const fresh = await fetchSketchbookRemote(getSketchbookSlug(target), {
+          adminToken: adminVerified ? adminToken : undefined,
+          unlockToken: unlockTokens[target.id],
+        });
         setData((prev) =>
           prev
             ? {
@@ -243,9 +371,8 @@ export const App: React.FC = () => {
               }
             : prev
         );
-      } catch {
-        // If server rejected token, clear it and prompt unlock
-        if (target.locked) {
+      } catch (err) {
+        if (err instanceof Error && err.message === 'LOCKED') {
           setUnlockTokens((prev) => {
             const copy = { ...prev };
             delete copy[target.id];
@@ -274,11 +401,10 @@ export const App: React.FC = () => {
       return;
     }
     try {
-      await exportSketchbookRemote(
-        getSketchbookSlug(book),
-        book.title,
-        unlockTokens[book.id]
-      );
+      await exportSketchbookRemote(getSketchbookSlug(book), book.title, {
+        adminToken: adminVerified ? adminToken : undefined,
+        unlockToken: unlockTokens[book.id],
+      });
       notify(`Saved "${book.title}" sketchbook.`);
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Could not save sketchbook.');
@@ -287,11 +413,14 @@ export const App: React.FC = () => {
 
   const handleToggleLockBook = (book: Sketchbook) => {
     if (!book.locked) {
+      if (!adminVerified) {
+        setShowAdminLogin(true);
+        return;
+      }
       setLockModal({ bookId: book.id, mode: 'set' });
       return;
     }
     if (unlockTokens[book.id]) {
-      // Immediately clear server token & strip pages from memory so it's truly re-locked
       setUnlockTokens((prev) => {
         const copy = { ...prev };
         delete copy[book.id];
@@ -311,6 +440,8 @@ export const App: React.FC = () => {
       );
       if (openBook?.id === book.id) setOpenBookRef(null);
       notify(`Locked "${book.title}".`);
+    } else if (adminVerified) {
+      setLockModal({ bookId: book.id, mode: 'remove' });
     } else {
       setLockModal({ bookId: book.id, mode: 'unlock', afterUnlock: 'open' });
     }
@@ -328,53 +459,42 @@ export const App: React.FC = () => {
         : prev
     );
 
-    if (!hydratedFromCloud.current) return;
+    if (!hydratedFromCloud.current || !adminVerified || !adminToken) return;
     if (bookSyncTimers.current[updated.id]) {
       window.clearTimeout(bookSyncTimers.current[updated.id]);
     }
-    const token = unlockTokens[updated.id];
     bookSyncTimers.current[updated.id] = window.setTimeout(() => {
-      void updateSketchbookRemote(updated, token).catch((err) => {
-        notify(err instanceof Error ? err.message : 'Could not sync sketchbook to lily R2.');
+      void updateSketchbookRemote(updated, adminToken).catch((err) => {
+        notify(err instanceof Error ? err.message : 'Could not sync sketchbook to R2.');
       });
     }, 350);
   };
 
   const handleSubmitInquiry = async (inquiry: Omit<CommissionInquiry, 'id' | 'createdAt'>) => {
-    try {
-      const record = await submitInquiryRemote(inquiry);
+    const record = await submitInquiryRemote(inquiry);
+    if (adminVerified) {
       setData((prev) => (prev ? { ...prev, inquiries: [record, ...prev.inquiries] } : prev));
-      notify('Inquiry saved to Studio inbox.');
-    } catch {
-      const record: CommissionInquiry = {
-        ...inquiry,
-        id: generateId('inq'),
-        createdAt: Date.now(),
-      };
-      setData((prev) => (prev ? { ...prev, inquiries: [record, ...prev.inquiries] } : prev));
-      notify('Inquiry saved locally.');
     }
+    notify('Inquiry sent to the studio.');
   };
 
   const handleSubscribe = async (email: string) => {
-    try {
-      await subscribeNewsletterRemote(email);
-    } catch {
-      // fall through to local state
+    await subscribeNewsletterRemote(email);
+    if (adminVerified) {
+      setData((prev) => {
+        if (!prev) return prev;
+        if (prev.newsletterSubscribers.includes(email)) return prev;
+        return { ...prev, newsletterSubscribers: [email, ...prev.newsletterSubscribers] };
+      });
     }
-    setData((prev) => {
-      if (!prev) return prev;
-      if (prev.newsletterSubscribers.includes(email)) return prev;
-      return { ...prev, newsletterSubscribers: [email, ...prev.newsletterSubscribers] };
-    });
     notify('Subscribed to studio updates.');
   };
 
   const handleReset = async () => {
     const fresh = await resetPortfolio();
     setUnlockTokens({});
-    setData(fresh);
-    notify('Starter portfolio restored.');
+    setData({ ...fresh, visitorMode: !adminVerified });
+    notify('Local cache refreshed.');
   };
 
   return (
@@ -386,13 +506,11 @@ export const App: React.FC = () => {
           setActiveSection(sec);
           setOpenBookRef(null);
         }}
-        onOpenStudio={() =>
-          setStudioState({ open: true, tab: 'sketchbooks', sketchbookId: null })
-        }
+        onOpenStudio={() => openStudioOrLogin('sketchbooks', null)}
         onOpenNewsletter={() => setNewsletterOpen(true)}
         mobileOpen={mobileOpen}
         onToggleMobile={setMobileOpen}
-        visitorMode={data.visitorMode}
+        visitorMode={effectiveVisitorMode}
         theme={theme}
         onToggleTheme={toggleTheme}
       />
@@ -402,24 +520,20 @@ export const App: React.FC = () => {
           <SketchbooksView
             sketchbooks={data.sketchbooks}
             unlockedBookIds={unlockedBookIds}
-            visitorMode={data.visitorMode}
+            visitorMode={effectiveVisitorMode}
             onOpenBook={(id) => void handleOpenBook(id)}
             onShareBook={(book) => void handleShareBook(book)}
             onSaveBook={(book) => void handleSaveBook(book)}
             onToggleLockBook={handleToggleLockBook}
-            onQuickCreateBook={() =>
-              setStudioState({ open: true, tab: 'sketchbooks', sketchbookId: '__new__' })
-            }
+            onQuickCreateBook={() => openStudioOrLogin('sketchbooks', '__new__')}
           />
         )}
 
         {activeSection === 'collections' && (
           <CollectionsView
             collections={data.collections}
-            visitorMode={data.visitorMode}
-            onAddArtwork={() =>
-              setStudioState({ open: true, tab: 'collections', sketchbookId: null })
-            }
+            visitorMode={effectiveVisitorMode}
+            onAddArtwork={() => openStudioOrLogin('collections', null)}
             onInquireArtwork={(work) => {
               setPrefillArtwork(work);
               setActiveSection('commissions');
@@ -430,11 +544,9 @@ export const App: React.FC = () => {
         {activeSection === 'about' && (
           <AboutView
             profile={data.profile}
-            visitorMode={data.visitorMode}
+            visitorMode={effectiveVisitorMode}
             onGoToCV={() => setActiveSection('cv')}
-            onEditProfile={() =>
-              setStudioState({ open: true, tab: 'profile', sketchbookId: null })
-            }
+            onEditProfile={() => openStudioOrLogin('profile', null)}
             onNotify={notify}
           />
         )}
@@ -443,10 +555,8 @@ export const App: React.FC = () => {
           <CVView
             profile={data.profile}
             sections={data.cv}
-            visitorMode={data.visitorMode}
-            onEditCV={() =>
-              setStudioState({ open: true, tab: 'profile', sketchbookId: null })
-            }
+            visitorMode={effectiveVisitorMode}
+            onEditCV={() => openStudioOrLogin('profile', null)}
           />
         )}
 
@@ -464,8 +574,8 @@ export const App: React.FC = () => {
       {openBook && !isLockedForSession(openBook) && (
         <SketchbookReader
           sketchbook={openBook}
-          unlockToken={unlockTokens[openBook.id]}
-          visitorMode={data.visitorMode}
+          adminToken={adminVerified ? adminToken : undefined}
+          visitorMode={effectiveVisitorMode}
           theme={theme}
           onToggleTheme={toggleTheme}
           onClose={() => setOpenBookRef(null)}
@@ -476,13 +586,21 @@ export const App: React.FC = () => {
         />
       )}
 
-      {studioState.open && (
+      {showAdminLogin && (
+        <AdminLoginModal
+          onClose={() => setShowAdminLogin(false)}
+          onLogin={handleAdminLogin}
+        />
+      )}
+
+      {studioState.open && adminVerified && (
         <StudioModal
           data={data}
-          unlockTokens={unlockTokens}
+          adminToken={adminToken}
           initialTab={studioState.tab}
           initialSketchbookId={studioState.sketchbookId}
           onClose={() => setStudioState((s) => ({ ...s, open: false }))}
+          onSignOut={handleAdminSignOut}
           onChange={handleDataChange}
           onSketchbooksChanged={(nextBooks) =>
             setData((prev) => (prev ? { ...prev, sketchbooks: nextBooks } : prev))
@@ -490,9 +608,7 @@ export const App: React.FC = () => {
           onUpdateSketchbook={handleUpdateSketchbook}
           onSaveSketchbook={(book) => void handleSaveBook(book)}
           onOpenSketchbook={(id) => void handleOpenBook(id)}
-          onLockSketchbook={(book, mode) =>
-            setLockModal({ bookId: book.id, mode })
-          }
+          onLockSketchbook={(book, mode) => setLockModal({ bookId: book.id, mode })}
           onReset={() => void handleReset()}
           onNotify={notify}
         />
@@ -506,7 +622,7 @@ export const App: React.FC = () => {
           onClose={() => setLockModal(null)}
           onSetLock={async (passcode, hint) => {
             const slug = getSketchbookSlug(lockModalBook);
-            await lockSketchbookRemote(slug, passcode, hint, unlockTokens[lockModalBook.id]);
+            await lockSketchbookRemote(slug, passcode, hint, adminToken);
             setUnlockTokens((prev) => {
               const copy = { ...prev };
               delete copy[lockModalBook.id];
@@ -518,19 +634,12 @@ export const App: React.FC = () => {
                     ...prev,
                     sketchbooks: prev.sketchbooks.map((s) =>
                       s.id === lockModalBook.id
-                        ? {
-                            ...s,
-                            locked: true,
-                            passwordHint: hint || undefined,
-                            pageCount: s.pages.length || s.pageCount,
-                            pages: [],
-                          }
+                        ? { ...s, locked: true, passwordHint: hint || undefined }
                         : s
                     ),
                   }
                 : prev
             );
-            if (openBook?.id === lockModalBook.id) setOpenBookRef(null);
             setLockModal(null);
             notify(`"${lockModalBook.title}" is now locked on the server.`);
           }}
@@ -553,16 +662,18 @@ export const App: React.FC = () => {
             );
             setLockModal(null);
             if (action === 'save') {
-              await exportSketchbookRemote(slug, lockModalBook.title, res.token);
+              await exportSketchbookRemote(slug, lockModalBook.title, {
+                unlockToken: res.token,
+              });
               notify(`Unlocked & saved "${lockModalBook.title}".`);
             } else {
               setOpenBookRef(slug);
               notify(`Unlocked "${lockModalBook.title}".`);
             }
           }}
-          onRemoveLock={async (passcode) => {
+          onRemoveLock={async (_passcode) => {
             const slug = getSketchbookSlug(lockModalBook);
-            const unlockedBook = await removeLockRemote(slug, passcode);
+            const unlockedBook = await removeLockRemote(slug, adminToken);
             setUnlockTokens((prev) => {
               const copy = { ...prev };
               delete copy[lockModalBook.id];

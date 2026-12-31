@@ -17,6 +17,7 @@ import {
   Copy,
   Lock,
   LockOpen,
+  LogOut,
 } from 'lucide-react';
 import type {
   Artwork,
@@ -37,7 +38,9 @@ import {
 } from '../db';
 import {
   createSketchbookRemote,
+  deleteInquiryRemote,
   deleteSketchbookRemote,
+  deleteSubscriberRemote,
   uploadFilesToSketchbookPages,
   uploadImageToR2,
 } from '../api';
@@ -49,10 +52,11 @@ export type StudioTab = 'sketchbooks' | 'collections' | 'profile' | 'inbox' | 'b
 
 interface StudioModalProps {
   data: PortfolioData;
-  unlockTokens: Record<string, string>;
+  adminToken: string;
   initialTab?: StudioTab;
   initialSketchbookId?: string | null;
   onClose: () => void;
+  onSignOut: () => void;
   onChange: (next: PortfolioData) => void;
   onSketchbooksChanged: (nextBooks: PortfolioData['sketchbooks']) => void;
   onUpdateSketchbook: (updated: Sketchbook) => void;
@@ -65,10 +69,11 @@ interface StudioModalProps {
 
 export const StudioModal: React.FC<StudioModalProps> = ({
   data,
-  unlockTokens,
+  adminToken,
   initialTab = 'sketchbooks',
   initialSketchbookId = null,
   onClose,
+  onSignOut,
   onChange,
   onSketchbooksChanged,
   onUpdateSketchbook,
@@ -142,7 +147,7 @@ export const StudioModal: React.FC<StudioModalProps> = ({
       createdAt: Date.now(),
     };
     try {
-      const created = await createSketchbookRemote(draft);
+      const created = await createSketchbookRemote(draft, adminToken);
       onSketchbooksChanged([created, ...data.sketchbooks]);
       setSelectedSbId(created.id);
       setNewSbTitle('');
@@ -158,16 +163,15 @@ export const StudioModal: React.FC<StudioModalProps> = ({
     const target = data.sketchbooks.find((s) => s.id === id);
     if (!target) return;
     const slug = getSketchbookSlug(target);
-    const token = unlockTokens[target.id];
     try {
-      await deleteSketchbookRemote(slug, token);
+      await deleteSketchbookRemote(slug, adminToken);
       const remaining = data.sketchbooks.filter((s) => s.id !== id);
       onSketchbooksChanged(remaining);
       setSelectedSbId(remaining[0]?.id || '');
       setConfirmDeleteSb(false);
       onNotify('Sketchbook deleted from cloud.');
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Unlock this sketchbook before deleting.');
+      onNotify(err instanceof Error ? err.message : 'Could not delete sketchbook.');
     }
   };
 
@@ -176,9 +180,13 @@ export const StudioModal: React.FC<StudioModalProps> = ({
     try {
       onNotify('Uploading cover to lily R2…');
       const slug = getSketchbookSlug(activeBook);
-      const token = unlockTokens[activeBook.id];
-      const uploaded = await uploadImageToR2(file, { scope: slug, kind: 'cover', token, maxDimension: 1400 });
-      updateSketchbook({ ...activeBook, coverUrl: uploaded.url, coverRotation: 0 });
+      const uploaded = await uploadImageToR2(file, {
+        kind: 'cover',
+        slug,
+        adminToken,
+        maxDimension: 1400,
+      });
+      updateSketchbook({ ...activeBook, coverKey: uploaded.key, coverUrl: uploaded.url, coverRotation: 0 });
       onNotify('Cover uploaded & saved publicly.');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to upload cover.');
@@ -190,8 +198,7 @@ export const StudioModal: React.FC<StudioModalProps> = ({
     try {
       onNotify('Uploading drawings to lily R2…');
       const slug = getSketchbookSlug(activeBook);
-      const token = unlockTokens[activeBook.id];
-      const added = await uploadFilesToSketchbookPages(files, uploadMode, slug, token);
+      const added = await uploadFilesToSketchbookPages(files, uploadMode, slug, adminToken);
       if (added.length === 0) {
         onNotify('Select image files (PNG, JPG, or WebP).');
         return;
@@ -335,6 +342,15 @@ export const StudioModal: React.FC<StudioModalProps> = ({
                 </>
               )}
             </button>
+            <button
+              type="button"
+              className="quiet-pill"
+              onClick={onSignOut}
+              title="Sign out of Studio"
+            >
+              <LogOut size={12} strokeWidth={1.6} />
+              Sign out
+            </button>
             <button type="button" className="icon-btn" onClick={onClose} aria-label="Close Studio">
               <X size={16} strokeWidth={1.5} />
             </button>
@@ -389,7 +405,7 @@ export const StudioModal: React.FC<StudioModalProps> = ({
                     if (!file) return;
                     try {
                       const imported = await parseImportedSketchbook(file);
-                      const created = await createSketchbookRemote(imported);
+                      const created = await createSketchbookRemote(imported, adminToken);
                       onSketchbooksChanged([created, ...data.sketchbooks]);
                       setSelectedSbId(created.id);
                       onNotify(`Imported "${created.title}" to lily R2.`);
@@ -913,7 +929,11 @@ export const StudioModal: React.FC<StudioModalProps> = ({
                           if (!file) return;
                           try {
                             onNotify('Uploading artwork to lily R2…');
-                            const uploaded = await uploadImageToR2(file, { scope: 'public', kind: 'page', maxDimension: 1600 });
+                            const uploaded = await uploadImageToR2(file, {
+                              kind: 'public',
+                              adminToken,
+                              maxDimension: 1600,
+                            });
                             setArtImageUrl(uploaded.url);
                             onNotify('Artwork uploaded.');
                           } catch (err) {
@@ -1135,7 +1155,11 @@ export const StudioModal: React.FC<StudioModalProps> = ({
                       if (!file) return;
                       try {
                         onNotify('Uploading studio photo to lily R2…');
-                        const uploaded = await uploadImageToR2(file, { scope: 'public', kind: 'page', maxDimension: 1200 });
+                        const uploaded = await uploadImageToR2(file, {
+                          kind: 'public',
+                          adminToken,
+                          maxDimension: 1200,
+                        });
                         onChange({
                           ...data,
                           profile: { ...data.profile, aboutPhotoUrl: uploaded.url },
@@ -1344,12 +1368,13 @@ export const StudioModal: React.FC<StudioModalProps> = ({
                             type="button"
                             className="icon-btn icon-btn--xs danger"
                             title="Delete inquiry"
-                            onClick={() =>
+                            onClick={() => {
+                              void deleteInquiryRemote(inq.id, adminToken).catch(() => {});
                               onChange({
                                 ...data,
                                 inquiries: data.inquiries.filter((i) => i.id !== inq.id),
-                              })
-                            }
+                              });
+                            }}
                           >
                             <Trash2 size={11} />
                           </button>
@@ -1390,14 +1415,15 @@ export const StudioModal: React.FC<StudioModalProps> = ({
                           type="button"
                           className="icon-btn icon-btn--xs danger"
                           title="Remove subscriber"
-                          onClick={() =>
+                          onClick={() => {
+                            void deleteSubscriberRemote(email, adminToken).catch(() => {});
                             onChange({
                               ...data,
                               newsletterSubscribers: data.newsletterSubscribers.filter(
                                 (e) => e !== email
                               ),
-                            })
-                          }
+                            });
+                          }}
                         >
                           <Trash2 size={11} />
                         </button>

@@ -10,6 +10,7 @@ export type PageMode = 'spread' | 'single';
 export interface SketchbookPage {
   id: string;
   imageUrl: string;
+  imageKey?: string;
   mode: PageMode;
   rotation: number;
   fit?: 'cover' | 'contain'; // 'cover' fills page uniformly edge-to-edge (default)
@@ -28,6 +29,7 @@ export interface Sketchbook {
   subtitle: string;
   year?: string;
   coverUrl: string;
+  coverKey?: string;
   coverColor?: string;
   coverInk?: string;
   coverRotation?: number;

@@ -35,7 +35,7 @@ export const LockModal: React.FC<LockModalProps> = ({
     setError('');
 
     const cleaned = passcode.trim();
-    if (!cleaned) {
+    if (mode !== 'remove' && !cleaned) {
       setError('Please enter a passcode.');
       return;
     }
@@ -118,13 +118,13 @@ export const LockModal: React.FC<LockModalProps> = ({
                 type={showPass ? 'text' : 'password'}
                 className="input"
                 autoFocus
-                required
+                required={mode !== 'remove'}
                 value={passcode}
                 onChange={(e) => {
                   setPasscode(e.target.value);
                   if (error) setError('');
                 }}
-                placeholder="Enter passcode"
+                placeholder={mode === 'remove' ? 'Optional (admin authorized)' : 'Enter passcode'}
               />
               <button
                 type="button"

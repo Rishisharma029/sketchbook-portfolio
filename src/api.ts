@@ -6,10 +6,14 @@ import type {
 } from './types';
 import { getSketchbookSlug } from './db';
 
-export const API_BASE = 'https://lily-sketchbooks.i-rishisharma2007.workers.dev';
+// Same-origin when served by the unified Cloudflare Worker
+export const API_BASE = '';
 
-function tokenHeaders(token?: string): Record<string, string> {
-  return token ? { 'X-Unlock-Token': token } : {};
+function authHeaders(opts: { adminToken?: string; unlockToken?: string } = {}): Record<string, string> {
+  const h: Record<string, string> = {};
+  if (opts.adminToken) h['X-Admin-Token'] = opts.adminToken;
+  if (opts.unlockToken) h['X-Unlock-Token'] = opts.unlockToken;
+  return h;
 }
 
 async function parseError(res: Response, fallback: string): Promise<string> {
@@ -21,30 +25,112 @@ async function parseError(res: Response, fallback: string): Promise<string> {
   }
 }
 
+export async function adminLoginRemote(passcode: string): Promise<string> {
+  const res = await fetch(`${API_BASE}/api/admin/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ passcode }),
+  });
+  if (!res.ok) throw new Error(await parseError(res, 'Incorrect admin password.'));
+  const data = (await res.json()) as { token: string };
+  return data.token;
+}
+
+export async function verifyAdminRemote(adminToken: string): Promise<boolean> {
+  if (!adminToken) return false;
+  const res = await fetch(`${API_BASE}/api/admin/verify`, {
+    headers: authHeaders({ adminToken }),
+    cache: 'no-store',
+  });
+  return res.ok;
+}
+
 export async function fetchPortfolioRemote(): Promise<PortfolioData | null> {
-  const res = await fetch(`${API_BASE}/api/portfolio`, { cache: 'no-store' });
-  if (!res.ok) throw new Error(await parseError(res, 'Could not load portfolio.'));
-  const data = (await res.json()) as { exists: boolean; portfolio: PortfolioData | null };
-  return data.exists && data.portfolio ? data.portfolio : null;
+  const res = await fetch(`${API_BASE}/api/index`, { cache: 'no-store' });
+  if (!res.ok) throw new Error(await parseError(res, 'Could not load archive.'));
+  const data = (await res.json()) as {
+    exists: boolean;
+    index: {
+      version: number;
+      profile: PortfolioData['profile'];
+      collections: PortfolioData['collections'];
+      cv: PortfolioData['cv'];
+      sketchbooks: Array<Omit<Sketchbook, 'pages'> & { pages?: SketchbookPage[] }>;
+    } | null;
+  };
+  if (!data.exists || !data.index) return null;
+  return {
+    version: data.index.version || 2,
+    profile: data.index.profile,
+    collections: data.index.collections || [],
+    cv: data.index.cv || [],
+    sketchbooks: (data.index.sketchbooks || []).map((b) => ({
+      ...b,
+      pages: b.pages || [],
+    })),
+    inquiries: [],
+    newsletterSubscribers: [],
+    visitorMode: true,
+  };
 }
 
 export async function syncPortfolioMetaRemote(
-  data: Pick<PortfolioData, 'profile' | 'collections' | 'cv' | 'inquiries' | 'newsletterSubscribers'>
+  data: Pick<PortfolioData, 'profile' | 'collections' | 'cv'>,
+  adminToken: string
 ): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/portfolio/meta`, {
+  const res = await fetch(`${API_BASE}/api/index`, {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...authHeaders({ adminToken }) },
     body: JSON.stringify(data),
   });
-  if (!res.ok) throw new Error(await parseError(res, 'Could not save portfolio changes.'));
+  if (!res.ok) throw new Error(await parseError(res, 'Could not save site changes.'));
+}
+
+export async function fetchPrivateInboxRemote(
+  adminToken: string
+): Promise<{ inquiries: CommissionInquiry[]; subscribers: string[] }> {
+  const [inqRes, subRes] = await Promise.all([
+    fetch(`${API_BASE}/api/private/inquiries`, {
+      headers: authHeaders({ adminToken }),
+      cache: 'no-store',
+    }),
+    fetch(`${API_BASE}/api/private/subscribers`, {
+      headers: authHeaders({ adminToken }),
+      cache: 'no-store',
+    }),
+  ]);
+  if (!inqRes.ok || !subRes.ok) {
+    throw new Error('Could not load private inbox.');
+  }
+  const inq = (await inqRes.json()) as { inquiries: CommissionInquiry[] };
+  const sub = (await subRes.json()) as { subscribers: string[] };
+  return { inquiries: inq.inquiries || [], subscribers: sub.subscribers || [] };
+}
+
+export async function deleteInquiryRemote(id: string, adminToken: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/private/inquiries/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: authHeaders({ adminToken }),
+  });
+  if (!res.ok) throw new Error(await parseError(res, 'Could not delete inquiry.'));
+}
+
+export async function deleteSubscriberRemote(email: string, adminToken: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/private/subscribers`, {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json', ...authHeaders({ adminToken }) },
+    body: JSON.stringify({ email }),
+  });
+  if (!res.ok) throw new Error(await parseError(res, 'Could not remove subscriber.'));
 }
 
 export async function createSketchbookRemote(
-  book: Partial<Sketchbook> & { title: string }
+  book: Partial<Sketchbook> & { title: string },
+  adminToken: string
 ): Promise<Sketchbook> {
   const res = await fetch(`${API_BASE}/api/sketchbooks`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...authHeaders({ adminToken }) },
     body: JSON.stringify(book),
   });
   if (!res.ok) throw new Error(await parseError(res, 'Could not create sketchbook.'));
@@ -54,12 +140,15 @@ export async function createSketchbookRemote(
 
 export async function fetchSketchbookRemote(
   slug: string,
-  token?: string
+  opts: { adminToken?: string; unlockToken?: string } = {}
 ): Promise<Sketchbook> {
   const res = await fetch(`${API_BASE}/api/sketchbooks/${encodeURIComponent(slug)}`, {
-    headers: tokenHeaders(token),
+    headers: authHeaders(opts),
     cache: 'no-store',
   });
+  if (res.status === 403) {
+    throw new Error('LOCKED');
+  }
   if (!res.ok) throw new Error(await parseError(res, 'Could not open sketchbook.'));
   const json = (await res.json()) as { sketchbook: Sketchbook };
   return json.sketchbook;
@@ -67,12 +156,12 @@ export async function fetchSketchbookRemote(
 
 export async function updateSketchbookRemote(
   book: Sketchbook,
-  token?: string
+  adminToken: string
 ): Promise<Sketchbook> {
   const slug = getSketchbookSlug(book);
   const res = await fetch(`${API_BASE}/api/sketchbooks/${encodeURIComponent(slug)}`, {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...tokenHeaders(token) },
+    headers: { 'Content-Type': 'application/json', ...authHeaders({ adminToken }) },
     body: JSON.stringify(book),
   });
   if (!res.ok) throw new Error(await parseError(res, 'Could not save sketchbook changes.'));
@@ -82,11 +171,11 @@ export async function updateSketchbookRemote(
 
 export async function deleteSketchbookRemote(
   slug: string,
-  token?: string
+  adminToken: string
 ): Promise<void> {
   const res = await fetch(`${API_BASE}/api/sketchbooks/${encodeURIComponent(slug)}`, {
     method: 'DELETE',
-    headers: tokenHeaders(token),
+    headers: authHeaders({ adminToken }),
   });
   if (!res.ok) throw new Error(await parseError(res, 'Could not delete sketchbook.'));
 }
@@ -95,11 +184,11 @@ export async function lockSketchbookRemote(
   slug: string,
   passcode: string,
   hint: string,
-  token?: string
+  adminToken: string
 ): Promise<void> {
   const res = await fetch(`${API_BASE}/api/sketchbooks/${encodeURIComponent(slug)}/lock`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...tokenHeaders(token) },
+    headers: { 'Content-Type': 'application/json', ...authHeaders({ adminToken }) },
     body: JSON.stringify({ passcode, hint }),
   });
   if (!res.ok) throw new Error(await parseError(res, 'Could not lock sketchbook.'));
@@ -115,20 +204,18 @@ export async function unlockSketchbookRemote(
     body: JSON.stringify({ passcode }),
   });
   if (!res.ok) throw new Error(await parseError(res, 'Incorrect passcode. Please try again.'));
-  const json = (await res.json()) as { token?: string; sketchbook: Sketchbook };
-  return json;
+  return (await res.json()) as { token?: string; sketchbook: Sketchbook };
 }
 
 export async function removeLockRemote(
   slug: string,
-  passcode: string
+  adminToken: string
 ): Promise<Sketchbook | undefined> {
-  const res = await fetch(`${API_BASE}/api/sketchbooks/${encodeURIComponent(slug)}/unlock-remove`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ passcode }),
+  const res = await fetch(`${API_BASE}/api/sketchbooks/${encodeURIComponent(slug)}/lock`, {
+    method: 'DELETE',
+    headers: authHeaders({ adminToken }),
   });
-  if (!res.ok) throw new Error(await parseError(res, 'Incorrect passcode. Please try again.'));
+  if (!res.ok) throw new Error(await parseError(res, 'Could not remove lock.'));
   const json = (await res.json()) as { sketchbook?: Sketchbook };
   return json.sketchbook;
 }
@@ -136,10 +223,10 @@ export async function removeLockRemote(
 export async function exportSketchbookRemote(
   slug: string,
   title: string,
-  token?: string
+  opts: { adminToken?: string; unlockToken?: string } = {}
 ): Promise<void> {
   const res = await fetch(`${API_BASE}/api/sketchbooks/${encodeURIComponent(slug)}/export`, {
-    headers: tokenHeaders(token),
+    headers: authHeaders(opts),
   });
   if (!res.ok) throw new Error(await parseError(res, 'Unlock this sketchbook before saving.'));
   const payload = await res.json();
@@ -175,9 +262,6 @@ export async function subscribeNewsletterRemote(email: string): Promise<void> {
   if (!res.ok) throw new Error(await parseError(res, 'Could not subscribe email.'));
 }
 
-/**
- * Compresses an image file on a canvas to a clean WebP/JPEG Blob and reports orientation.
- */
 export function compressImageToBlob(
   file: File,
   maxDimension = 1800,
@@ -235,41 +319,57 @@ export function compressImageToBlob(
 
 export async function uploadImageToR2(
   file: File,
-  options: { scope?: string; kind?: 'cover' | 'page'; token?: string; maxDimension?: number } = {}
-): Promise<{ url: string; previewUrl: string; isLandscape: boolean }> {
+  options: {
+    kind: 'cover' | 'page' | 'public';
+    slug?: string;
+    pageId?: string;
+    adminToken: string;
+    maxDimension?: number;
+  }
+): Promise<{ key: string; url: string; previewUrl: string; isLandscape: boolean }> {
   const { blob, contentType, isLandscape } = await compressImageToBlob(
     file,
     options.maxDimension ?? 1800,
     0.86
   );
-  const scope = options.scope || 'public';
-  const kind = options.kind || 'page';
-  const res = await fetch(
-    `${API_BASE}/api/upload?scope=${encodeURIComponent(scope)}&kind=${encodeURIComponent(kind)}`,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': contentType,
-        ...tokenHeaders(options.token),
-      },
-      body: blob,
-    }
-  );
-  if (!res.ok) throw new Error(await parseError(res, 'Could not upload image to Cloudflare R2.'));
-  const json = (await res.json()) as { url: string; previewUrl: string };
-  return { url: json.url, previewUrl: json.previewUrl || json.url, isLandscape };
+  const qs = new URLSearchParams({ kind: options.kind });
+  if (options.slug) qs.set('slug', options.slug);
+  if (options.pageId) qs.set('pageId', options.pageId);
+
+  const res = await fetch(`${API_BASE}/api/upload?${qs.toString()}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': contentType,
+      ...authHeaders({ adminToken: options.adminToken }),
+    },
+    body: blob,
+  });
+  if (!res.ok) throw new Error(await parseError(res, 'Could not upload image to R2.'));
+  const json = (await res.json()) as { key: string; url: string; previewUrl: string };
+  return {
+    key: json.key,
+    url: json.url,
+    previewUrl: json.previewUrl || json.url,
+    isLandscape,
+  };
 }
 
 export async function uploadFilesToSketchbookPages(
   files: FileList | File[],
   preferredMode: 'auto' | 'spread' | 'single',
-  scope: string,
-  token?: string
+  slug: string,
+  adminToken: string
 ): Promise<SketchbookPage[]> {
   const list = Array.from(files).filter((f) => f.type.startsWith('image/'));
   const results: SketchbookPage[] = [];
   for (const file of list) {
-    const uploaded = await uploadImageToR2(file, { scope, kind: 'page', token });
+    const pageId = `pg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+    const uploaded = await uploadImageToR2(file, {
+      kind: 'page',
+      slug,
+      pageId,
+      adminToken,
+    });
     const mode =
       preferredMode === 'auto'
         ? uploaded.isLandscape
@@ -277,11 +377,15 @@ export async function uploadFilesToSketchbookPages(
           : 'single'
         : preferredMode;
     results.push({
-      id: `pg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+      id: pageId,
+      imageKey: uploaded.key,
       imageUrl: uploaded.previewUrl,
       mode,
       rotation: 0,
       fit: 'cover',
+      scale: 1,
+      posX: 50,
+      posY: 50,
       caption: file.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' '),
       createdAt: Date.now(),
     });

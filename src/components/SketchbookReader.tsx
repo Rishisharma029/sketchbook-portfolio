@@ -33,7 +33,7 @@ import { BookCover } from './BookCover';
 
 interface SketchbookReaderProps {
   sketchbook: Sketchbook;
-  unlockToken?: string;
+  adminToken?: string;
   visitorMode: boolean;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
@@ -113,7 +113,7 @@ function buildSpreads(pages: SketchbookPage[]): { spreads: SpreadSlot[]; totalPa
 
 export const SketchbookReader: React.FC<SketchbookReaderProps> = ({
   sketchbook,
-  unlockToken,
+  adminToken,
   visitorMode,
   theme,
   onToggleTheme,
@@ -140,6 +140,7 @@ export const SketchbookReader: React.FC<SketchbookReaderProps> = ({
       return true;
     }
   });
+  const [localRotations, setLocalRotations] = useState<Record<string, number>>({});
   const [dragHover, setDragHover] = useState(false);
   const [uploadMode, setUploadMode] = useState<'auto' | PageMode>('auto');
   const [dragIdx, setDragIdx] = useState<number | null>(null);
@@ -206,6 +207,30 @@ export const SketchbookReader: React.FC<SketchbookReaderProps> = ({
     const slot = spreads[currentIdx];
     if (!slot || slot.kind === 'empty') return;
 
+    // Public visitors can rotate locally without mutating the server
+    if (visitorMode || !adminToken) {
+      if (slot.kind === 'cover') {
+        setLocalRotations((prev) => ({
+          ...prev,
+          __cover__: ((prev.__cover__ ?? sketchbook.coverRotation ?? 0) + 90) % 360,
+        }));
+        return;
+      }
+      setLocalRotations((prev) => {
+        const next = { ...prev };
+        if (slot.kind === 'spread') {
+          next[slot.page.id] = ((prev[slot.page.id] ?? slot.page.rotation ?? 0) + 90) % 360;
+        } else if (slot.kind === 'pair') {
+          next[slot.left.id] = ((prev[slot.left.id] ?? slot.left.rotation ?? 0) + 90) % 360;
+          if (slot.right) {
+            next[slot.right.id] = ((prev[slot.right.id] ?? slot.right.rotation ?? 0) + 90) % 360;
+          }
+        }
+        return next;
+      });
+      return;
+    }
+
     if (slot.kind === 'cover') {
       onUpdateSketchbook({
         ...sketchbook,
@@ -260,13 +285,17 @@ export const SketchbookReader: React.FC<SketchbookReaderProps> = ({
   });
 
   const handleUploadFiles = async (files: FileList | File[]) => {
+    if (!adminToken) {
+      onNotify('Sign in to Studio to upload drawings.');
+      return;
+    }
     try {
-      onNotify('Uploading drawing(s) to cloud…');
+      onNotify('Uploading drawing(s) to R2…');
       const added = await uploadFilesToSketchbookPages(
         files,
         uploadMode,
         getSketchbookSlug(sketchbook),
-        unlockToken
+        adminToken
       );
       if (added.length === 0) {
         onNotify('Please select image files (PNG, JPG, or WebP).');
@@ -378,7 +407,7 @@ export const SketchbookReader: React.FC<SketchbookReaderProps> = ({
   };
 
   const getPageImageStyle = (page: SketchbookPage): React.CSSProperties => {
-    const deg = page.rotation || 0;
+    const deg = localRotations[page.id] ?? page.rotation ?? 0;
     const isSideways = deg % 180 !== 0;
     const fit = page.fit || 'cover';
     const userScale = page.scale ?? 1;
@@ -467,15 +496,28 @@ export const SketchbookReader: React.FC<SketchbookReaderProps> = ({
             <Download size={14} strokeWidth={1.5} />
             <span className="hide-mobile">Save</span>
           </button>
-          <button
-            type="button"
-            className="reader-text-btn"
-            onClick={onLockAction}
-            title={sketchbook.locked ? 'Re-lock this sketchbook' : 'Lock this sketchbook with a passcode'}
-          >
-            <Lock size={13} strokeWidth={1.5} />
-            <span className="hide-mobile">{sketchbook.locked ? 'Lock now' : 'Lock'}</span>
-          </button>
+          {!visitorMode && (
+            <button
+              type="button"
+              className="reader-text-btn"
+              onClick={onLockAction}
+              title={sketchbook.locked ? 'Re-lock this sketchbook' : 'Lock this sketchbook with a passcode'}
+            >
+              <Lock size={13} strokeWidth={1.5} />
+              <span className="hide-mobile">{sketchbook.locked ? 'Lock now' : 'Lock'}</span>
+            </button>
+          )}
+          {visitorMode && sketchbook.locked && (
+            <button
+              type="button"
+              className="reader-text-btn"
+              onClick={onLockAction}
+              title="Re-lock this sketchbook"
+            >
+              <Lock size={13} strokeWidth={1.5} />
+              <span className="hide-mobile">Lock now</span>
+            </button>
+          )}
           <button
             type="button"
             className="reader-text-btn"
@@ -611,8 +653,8 @@ export const SketchbookReader: React.FC<SketchbookReaderProps> = ({
                 sketchbook={sketchbook}
                 className="book-cover-img"
                 style={
-                  sketchbook.coverRotation
-                    ? rotationStyle(sketchbook.coverRotation)
+                  (localRotations.__cover__ ?? sketchbook.coverRotation)
+                    ? rotationStyle(localRotations.__cover__ ?? sketchbook.coverRotation)
                     : undefined
                 }
               />
