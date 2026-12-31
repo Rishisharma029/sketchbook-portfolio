@@ -191,7 +191,9 @@ export const SketchbooksView: React.FC<SketchbooksViewProps> = ({
                       ? ` · Locked${book.pageCount ? ` (${book.pageCount})` : ''}`
                       : spreadCount > 0
                         ? ` · ${spreadCount} pp.`
-                        : ' · Empty'}
+                        : book.pageCount
+                          ? ` · ${book.pageCount} spreads`
+                          : ' · Empty'}
                   </div>
                 </div>
               </button>
