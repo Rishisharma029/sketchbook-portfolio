@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "test": "node --experimental-strip-types --test tests/detail.test.mjs worker/worker.test.js",
+    "check": "npm test && npm run build",
     "build": "tsc -b && vite build",
     "preview": "vite preview"
   },

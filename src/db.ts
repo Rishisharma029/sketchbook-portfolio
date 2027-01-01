@@ -30,7 +30,10 @@ export async function loadPortfolio(): Promise<PortfolioData> {
       req.onsuccess = () => {
         if (req.result) {
           const saved = req.result as PortfolioData;
-          if ((saved.version || 1) < 2 && saved.profile?.artistName === 'Studio Archive') {
+          if (saved.profile?.email === 'hello@studioarchive.art' && saved.profile.location === 'Berlin / London') {
+            const current = createSeedData();
+            resolve({...saved, profile:current.profile,cv:current.cv});
+          } else if ((saved.version || 1) < 2 && saved.profile?.artistName === 'Studio Archive') {
             resolve(createSeedData());
           } else {
             // Normalize legacy leading-slash sample asset paths so subfolder deploys (e.g. GitHub Pages) work
@@ -253,26 +256,4 @@ export function parseImportedSketchbook(file: File): Promise<Sketchbook> {
     };
     reader.readAsText(file);
   });
-}
-
-/**
- * Computes a SHA-256 hash of a sketchbook passcode using Web Crypto so plaintext
- * passwords are never persisted in browser storage or exported backups.
- */
-export async function hashPasscode(passcode: string): Promise<string> {
-  const normalized = `studio-archive-sb-lock::${passcode}`;
-  if (typeof crypto !== 'undefined' && crypto.subtle) {
-    const data = new TextEncoder().encode(normalized);
-    const digest = await crypto.subtle.digest('SHA-256', data);
-    return Array.from(new Uint8Array(digest))
-      .map((b) => b.toString(16).padStart(2, '0'))
-      .join('');
-  }
-  // Minimal deterministic fallback if crypto.subtle is unavailable on insecure origin
-  let h = 2166136261;
-  for (let i = 0; i < normalized.length; i++) {
-    h ^= normalized.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return `fnv_${(h >>> 0).toString(16)}`;
 }

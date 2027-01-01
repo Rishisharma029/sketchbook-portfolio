@@ -4,7 +4,7 @@ import { X, Check } from 'lucide-react';
 interface NewsletterModalProps {
   description: string;
   onClose: () => void;
-  onSubscribe: (email: string) => void;
+  onSubscribe: (email: string) => Promise<void>;
 }
 
 export const NewsletterModal: React.FC<NewsletterModalProps> = ({
@@ -15,11 +15,13 @@ export const NewsletterModal: React.FC<NewsletterModalProps> = ({
   const [email, setEmail] = useState('');
   const [submitted, setSubmitted] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const [error, setError] = useState('');
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = email.trim();
     if (!cleaned || !cleaned.includes('@')) return;
-    onSubscribe(cleaned);
+    try { await onSubscribe(cleaned); }
+    catch (err) { setError(err instanceof Error ? err.message : 'Please try again.'); return; }
     setSubmitted(true);
   };
 
@@ -44,6 +46,7 @@ export const NewsletterModal: React.FC<NewsletterModalProps> = ({
         ) : (
           <form onSubmit={handleSubmit} className="stack-md">
             <p className="body-copy muted">{description}</p>
+            {error && <p role="alert">{error}</p>}
             <label className="field">
               <span className="field__label">Email address</span>
               <input

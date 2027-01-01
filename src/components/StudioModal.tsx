@@ -16,7 +16,6 @@ import {
   GripVertical,
   Copy,
   Lock,
-  LockOpen,
   LogOut,
 } from 'lucide-react';
 import type {
@@ -46,22 +45,28 @@ import {
 } from '../api';
 import { CLOTH_COVERS } from '../sound';
 import { BookCover } from './BookCover';
+import { Prices, Offers } from './Offers';
+import { PremiumMembers } from './Premium';
+import { UploadRecords } from './UploadRecords';
+import { SecurityCenter } from './SecurityCenter';
 import { UploadDropzone } from './UploadDropzone';
+import { PageSigning, type Signing } from './PageSigning';
 
-export type StudioTab = 'sketchbooks' | 'collections' | 'profile' | 'inbox' | 'backup';
+export type StudioTab = 'sketchbooks' | 'collections' | 'profile' | 'inbox' | 'backup' | 'premium';
 
 interface StudioModalProps {
   data: PortfolioData;
+  assigned: boolean;
   adminToken: string;
   initialTab?: StudioTab;
   initialSketchbookId?: string | null;
   onClose: () => void;
-  onSignOut: () => void;
+  onSignOut: (all?: boolean) => void;
   onChange: (next: PortfolioData) => void;
   onSketchbooksChanged: (nextBooks: PortfolioData['sketchbooks']) => void;
   onUpdateSketchbook: (updated: Sketchbook) => void;
   onSaveSketchbook: (book: Sketchbook) => void;
-  onOpenSketchbook: (id: string) => void;
+  onOpenSketchbook: (id: string, source?: HTMLElement) => void;
   onLockSketchbook: (book: Sketchbook, mode: 'set' | 'remove') => void;
   onReset: () => void;
   onNotify: (msg: string) => void;
@@ -69,6 +74,7 @@ interface StudioModalProps {
 
 export const StudioModal: React.FC<StudioModalProps> = ({
   data,
+  assigned,
   adminToken,
   initialTab = 'sketchbooks',
   initialSketchbookId = null,
@@ -83,16 +89,19 @@ export const StudioModal: React.FC<StudioModalProps> = ({
   onReset,
   onNotify,
 }) => {
+  const studioBooks = assigned ? data.sketchbooks.filter((book) => book.canEdit) : data.sketchbooks;
+  const settings = Boolean(initialSketchbookId && initialSketchbookId !== '__new__');
   const [tab, setTab] = useState<StudioTab>(initialTab);
   const [selectedSbId, setSelectedSbId] = useState<string>(
     initialSketchbookId && initialSketchbookId !== '__new__'
       ? initialSketchbookId
-      : data.sketchbooks[0]?.id || ''
+      : studioBooks[0]?.id || ''
   );
   const [uploadMode, setUploadMode] = useState<'auto' | PageMode>('auto');
   const [newSbTitle, setNewSbTitle] = useState('');
   const [newSbSubtitle, setNewSbSubtitle] = useState(`Sketchbook ${new Date().getFullYear()}`);
   const [newSbColor, setNewSbColor] = useState(CLOTH_COVERS[0]);
+  const [newSbLockMode, setNewSbLockMode] = useState<'partial' | 'complete'>('partial');
   const [creatingSb, setCreatingSb] = useState(initialSketchbookId === '__new__');
   const [confirmDeleteSb, setConfirmDeleteSb] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
@@ -123,7 +132,8 @@ export const StudioModal: React.FC<StudioModalProps> = ({
   const importSbInputRef = useRef<HTMLInputElement>(null);
   const aboutPhotoRef = useRef<HTMLInputElement>(null);
 
-  const activeBook = data.sketchbooks.find((s) => s.id === selectedSbId) || data.sketchbooks[0];
+  const activeBook = studioBooks.find((s) => s.id === selectedSbId) || (settings ? undefined : studioBooks[0]);
+  const previewRef = useRef<HTMLDivElement>(null);
 
   const updateSketchbook = (updated: Sketchbook) => {
     onUpdateSketchbook(updated);
@@ -143,6 +153,7 @@ export const StudioModal: React.FC<StudioModalProps> = ({
       coverUrl: '',
       coverColor: newSbColor.color,
       coverInk: newSbColor.ink,
+      lockMode: newSbLockMode,
       pages: [],
       createdAt: Date.now(),
     };
@@ -151,9 +162,14 @@ export const StudioModal: React.FC<StudioModalProps> = ({
       onSketchbooksChanged([created, ...data.sketchbooks]);
       setSelectedSbId(created.id);
       setNewSbTitle('');
+      setNewSbLockMode('partial');
       setCreatingSb(false);
       setConfirmDeleteSb(false);
-      onNotify(`Created "${created.title}" on lily R2 — live at its own URL.`);
+      onNotify(
+        newSbLockMode === 'complete'
+          ? `Created "${created.title}" with Complete lock.`
+          : `Created "${created.title}" with Partial lock (read-only for visitors).`
+      );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Could not create sketchbook.');
     }
@@ -165,6 +181,7 @@ export const StudioModal: React.FC<StudioModalProps> = ({
     const slug = getSketchbookSlug(target);
     try {
       await deleteSketchbookRemote(slug, adminToken);
+      if (settings) onClose();
       const remaining = data.sketchbooks.filter((s) => s.id !== id);
       onSketchbooksChanged(remaining);
       setSelectedSbId(remaining[0]?.id || '');
@@ -186,19 +203,22 @@ export const StudioModal: React.FC<StudioModalProps> = ({
         adminToken,
         maxDimension: 1400,
       });
-      updateSketchbook({ ...activeBook, coverKey: uploaded.key, coverUrl: uploaded.url, coverRotation: 0 });
-      onNotify('Cover uploaded & saved publicly.');
+      updateSketchbook({ ...activeBook, coverKey: uploaded.key, coverImageId: uploaded.imageId, coverUrl: uploaded.previewUrl, coverRotation: 0 });
+      onNotify('Cover uploaded.');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to upload cover.');
     }
   };
 
-  const handleAddPages = async (files: FileList) => {
+  const [pending, setPending] = useState<File[]>([]);
+  const handleAddPages = async (signing: Signing) => {
+    const files = pending;
+    setPending([]);
     if (!activeBook) return;
     try {
       onNotify('Uploading drawings to lily R2…');
       const slug = getSketchbookSlug(activeBook);
-      const added = await uploadFilesToSketchbookPages(files, uploadMode, slug, adminToken);
+      const added = await uploadFilesToSketchbookPages(files, uploadMode, slug, adminToken, signing);
       if (added.length === 0) {
         onNotify('Select image files (PNG, JPG, or WebP).');
         return;
@@ -246,6 +266,7 @@ export const StudioModal: React.FC<StudioModalProps> = ({
       return;
     }
     const newWork: Artwork = {
+      createdAt: Date.now(),
       id: generateId('art'),
       title: artTitle.trim() || 'Untitled Work',
       year: artYear.trim() || String(new Date().getFullYear()),
@@ -316,14 +337,20 @@ export const StudioModal: React.FC<StudioModalProps> = ({
   const totalArtworks = data.collections.reduce((sum, c) => sum + c.artworks.length, 0);
 
   return (
-    <div className="modal-backdrop" onClick={onClose} role="dialog" aria-modal="true" aria-label="Studio">
+    <div className="modal-backdrop" onClick={onClose} role="dialog" aria-modal="true" aria-label={settings ? 'Sketchbook settings' : 'Studio'}>
       <div className="modal-card modal-card--wide" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div>
-            <h2 className="modal-title">Studio</h2>
-            <p className="small-copy muted">Upload sketchbooks, manage artworks, and edit your site</p>
+            <h2 className="modal-title">{settings ? 'Sketchbook settings' : 'Studio'}</h2>
+            <p className="small-copy muted">{settings ? activeBook?.title : assigned ? 'Only your assigned sketchbook is editable here.' : 'Choose a sketchbook or manage your portfolio'}</p>
           </div>
           <div className="header-right-group">
+            {!settings && <>
+            {assigned && (
+              <button type="button" className="quiet-pill" onClick={onClose}>
+                <BookOpen size={13} /> All sketchbooks
+              </button>
+            )}
             <button
               type="button"
               className="quiet-pill"
@@ -345,25 +372,28 @@ export const StudioModal: React.FC<StudioModalProps> = ({
             <button
               type="button"
               className="quiet-pill"
-              onClick={onSignOut}
+              onClick={() => onSignOut()}
               title="Sign out of Studio"
             >
               <LogOut size={12} strokeWidth={1.6} />
               Sign out
             </button>
+            </>}
+            {settings && <button type="button" className="btn-primary" onClick={onClose}>Done</button>}
             <button type="button" className="icon-btn" onClick={onClose} aria-label="Close Studio">
               <X size={16} strokeWidth={1.5} />
             </button>
           </div>
         </div>
 
-        <div className="studio-tabs" role="tablist">
+        {!settings && !assigned && <div className="studio-tabs" role="tablist">
           {(
             [
               ['sketchbooks', `Sketchbooks (${data.sketchbooks.length})`],
               ['collections', `Collections (${totalArtworks})`],
               ['profile', 'Profile & CV'],
               ['inbox', `Inbox (${data.inquiries.length})`],
+              ['premium', 'Premium'],
               ['backup', 'Backup'],
             ] as [StudioTab, string][]
           ).map(([id, label]) => (
@@ -378,13 +408,17 @@ export const StudioModal: React.FC<StudioModalProps> = ({
               {label}
             </button>
           ))}
-        </div>
+        </div>}
 
         <div className="studio-body">
+          {!assigned && !settings && <SecurityCenter token={adminToken} revoke={() => onSignOut(true)} />}
+          <UploadRecords token={adminToken} />
+          {!assigned && tab === 'premium' && <PremiumMembers token={adminToken} />}
           {/* ── SKETCHBOOKS TAB ── */}
           {tab === 'sketchbooks' && (
-            <div className="studio-split">
-              <div className="studio-list">
+            <div className={settings ? 'book-settings' : 'studio-split'}>
+              {!settings && <div className="studio-list">
+                {!assigned && <>
                 <button
                   type="button"
                   className="btn-primary btn-block"
@@ -405,6 +439,8 @@ export const StudioModal: React.FC<StudioModalProps> = ({
                     if (!file) return;
                     try {
                       const imported = await parseImportedSketchbook(file);
+                      if (imported.pages?.length && !window.confirm('Import book settings only? To sign each page, upload the drawings separately afterwards.')) return;
+                      imported.pages = [];
                       const created = await createSketchbookRemote(imported, adminToken);
                       onSketchbooksChanged([created, ...data.sketchbooks]);
                       setSelectedSbId(created.id);
@@ -462,6 +498,32 @@ export const StudioModal: React.FC<StudioModalProps> = ({
                         ))}
                       </div>
                     </div>
+                    <div className="field">
+                      <span className="field__label">Lock mode</span>
+                      <div className="segmented">
+                        <button
+                          type="button"
+                          aria-pressed={newSbLockMode === 'partial'}
+                          className={newSbLockMode === 'partial' ? 'active' : ''}
+                          onClick={() => setNewSbLockMode('partial')}
+                        >
+                          Partial lock
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={newSbLockMode === 'complete'}
+                          className={newSbLockMode === 'complete' ? 'active' : ''}
+                          onClick={() => setNewSbLockMode('complete')}
+                        >
+                          Complete lock
+                        </button>
+                      </div>
+                      <span className="small-copy muted">
+                        {newSbLockMode === 'partial'
+                          ? 'Everyone can view drawings (read-only). Only authorized Studio accounts can edit.'
+                          : 'Only authorized Studio accounts can see and edit this sketchbook.'}
+                      </span>
+                    </div>
                     <div className="row-actions">
                       <button type="submit" className="btn-primary">Create</button>
                       <button
@@ -475,16 +537,17 @@ export const StudioModal: React.FC<StudioModalProps> = ({
                   </form>
                 )}
 
+                </>}
                 <div className="sb-list-items">
-                  {data.sketchbooks.map((sb) => (
+                  {studioBooks.map((sb) => (
                     <button
                       key={sb.id}
                       type="button"
                       className={`sb-list-item ${activeBook?.id === sb.id ? 'active' : ''}`}
-                      onClick={() => {
-                        setSelectedSbId(sb.id);
-                        setConfirmDeleteSb(false);
-                      }}
+                      aria-label={`Open ${sb.title}`}
+                      onClick={(event) => onOpenSketchbook(sb.id, event.currentTarget.querySelector<HTMLElement>('.sb-list-item__thumb') ?? undefined)}
+                      onMouseEnter={() => setSelectedSbId(sb.id)}
+                      onFocus={() => setSelectedSbId(sb.id)}
                     >
                       <div className="sb-list-item__thumb">
                         <BookCover sketchbook={sb} compact />
@@ -501,17 +564,33 @@ export const StudioModal: React.FC<StudioModalProps> = ({
                     </button>
                   ))}
                 </div>
-              </div>
+              </div>}
 
               <div className="studio-editor">
                 {!activeBook ? (
-                  <p className="muted body-copy">Create a sketchbook to start uploading drawings.</p>
+                  <p className="muted body-copy">{assigned ? 'No sketchbook has been assigned to this login.' : 'Create a sketchbook to start uploading drawings.'}</p>
+                ) : !settings ? (
+                  <div className="studio-preview">
+                    <button type="button" className="studio-preview__open"
+                      aria-label={`Open ${activeBook.title} flipbook`}
+                      onClick={() => onOpenSketchbook(activeBook.id, previewRef.current ?? undefined)}>
+                      <div className="studio-preview__cover" ref={previewRef}>
+                        <BookCover sketchbook={activeBook} />
+                      </div>
+                      <strong>{activeBook.title}</strong>
+                      <span className="small-copy muted">
+                        {activeBook.locked ? 'Private' : 'Public · Read-only'} · {activeBook.pages.length} drawings
+                      </span>
+                      <span className="btn-primary"><BookOpen size={15} /> Open sketchbook</span>
+                    </button>
+                  </div>
                 ) : (
                   <div className="stack-lg">
                     <div className="editor-top-grid">
                       <div className="cover-editor">
                         <div className="cover-editor__preview">
-                          <BookCover sketchbook={activeBook} className="cover-photo" compact />
+                          <BookCover sketchbook={activeBook} className="cover-photo" compact
+                            style={{ transform: `rotate(${activeBook.coverRotation || 0}deg)` }} />
                         </div>
                         <input
                           ref={coverInputRef}
@@ -531,6 +610,17 @@ export const StudioModal: React.FC<StudioModalProps> = ({
                         >
                           Upload cover
                         </button>
+                        {activeBook.coverUrl && (
+                          <button type="button" className="btn-secondary" onClick={() =>
+                            updateSketchbook({ ...activeBook, coverKey: undefined, coverUrl: '', coverRotation: 0 })}>
+                            Remove image
+                          </button>
+                        )}
+                        <button type="button" className="btn-secondary" onClick={() =>
+                          updateSketchbook({ ...activeBook, coverRotation: ((activeBook.coverRotation ?? 0) + 90) % 360 })}>
+                          <RotateCw size={13} /> Rotate cover
+                        </button>
+                        <span className="field__label">Cloth colour</span>
                         <div className="swatch-row swatch-row--center">
                           {CLOTH_COVERS.map((swatch) => (
                             <button
@@ -548,6 +638,8 @@ export const StudioModal: React.FC<StudioModalProps> = ({
                                 updateSketchbook({
                                   ...activeBook,
                                   coverUrl: '',
+                                  coverKey: undefined,
+                                  coverRotation: 0,
                                   coverColor: swatch.color,
                                   coverInk: swatch.ink,
                                 })
@@ -555,6 +647,14 @@ export const StudioModal: React.FC<StudioModalProps> = ({
                             />
                           ))}
                         </div>
+                        <label className="cover-picker">Custom
+                          <input type="color" value={activeBook.coverColor || '#1f1f1e'}
+                            onChange={(e) => updateSketchbook({ ...activeBook, coverUrl: '', coverKey: undefined, coverColor: e.target.value })} />
+                        </label>
+                        {!activeBook.coverUrl && <label className="cover-picker">Lettering
+                          <input type="color" value={activeBook.coverInk || '#f1f0ea'}
+                            onChange={(e) => updateSketchbook({ ...activeBook, coverInk: e.target.value })} />
+                        </label>}
                       </div>
 
                       <div className="stack-md flex-1">
@@ -591,6 +691,16 @@ export const StudioModal: React.FC<StudioModalProps> = ({
                             />
                           </label>
                         </div>
+                        <label className="field">
+                          <span className="field__label">Artist username or pen name</span>
+                          <input className="input" maxLength={25} value={activeBook.artistUsername ?? ''}
+                            onChange={e => {
+                              const handle = e.target.value.replace(/^@/, '').replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 24);
+                              updateSketchbook({ ...activeBook, artistUsername: handle ? '@' + handle : undefined });
+                            }} />
+                          <small className="muted">Permanently signed on new pages. Changes also update the central preview watermark, leaving previous signatures intact.</small>
+                        </label>
+                        <Prices book={activeBook} update={updateSketchbook} />
                         <label className="field">
                           <span className="field__label">Paper &amp; medium note (shown in Details)</span>
                           <input
@@ -629,46 +739,46 @@ export const StudioModal: React.FC<StudioModalProps> = ({
                             </button>
                           </div>
                         </label>
+                        <div className="field">
+                          <span className="field__label">Lock mode (who can see &amp; edit)</span>
+                          <div className="segmented">
+                            <button
+                              type="button"
+                              aria-pressed={!activeBook.locked}
+                              className={!activeBook.locked ? 'active' : ''}
+                              onClick={() => {
+                                if (activeBook.locked) onLockSketchbook(activeBook, 'remove');
+                              }}
+                            >
+                              Partial lock
+                            </button>
+                            <button
+                              type="button"
+                              aria-pressed={activeBook.locked}
+                              className={activeBook.locked ? 'active' : ''}
+                              onClick={() => {
+                                if (!activeBook.locked) onLockSketchbook(activeBook, 'set');
+                              }}
+                            >
+                              Complete lock
+                            </button>
+                          </div>
+                          <span className="small-copy muted">
+                            {activeBook.locked
+                              ? 'Only authorized Studio accounts can see and edit this sketchbook.'
+                              : 'Visitors can view all drawings, read-only. Only authorized Studio accounts can edit or upload.'}
+                          </span>
+                        </div>
                         <div className="row-actions">
-                          <button
-                            type="button"
-                            className="btn-secondary"
-                            onClick={() => {
-                              onClose();
-                              onOpenSketchbook(activeBook.id);
-                            }}
-                          >
-                            <BookOpen size={13} strokeWidth={1.6} />
-                            Open flipbook
-                          </button>
                           <button
                             type="button"
                             className="btn-secondary"
                             onClick={() => onSaveSketchbook(activeBook)}
                           >
                             <Download size={13} strokeWidth={1.6} />
-                            Save sketchbook
+                            Save with Premium
                           </button>
-                          <button
-                            type="button"
-                            className="btn-secondary"
-                            onClick={() =>
-                              onLockSketchbook(activeBook, activeBook.locked ? 'remove' : 'set')
-                            }
-                          >
-                            {activeBook.locked ? (
-                              <>
-                                <LockOpen size={13} strokeWidth={1.6} />
-                                Remove lock
-                              </>
-                            ) : (
-                              <>
-                                <Lock size={13} strokeWidth={1.6} />
-                                Lock
-                              </>
-                            )}
-                          </button>
-                          {!confirmDeleteSb ? (
+                          {assigned ? null : !confirmDeleteSb ? (
                             <button
                               type="button"
                               className="btn-ghost-danger"
@@ -699,6 +809,7 @@ export const StudioModal: React.FC<StudioModalProps> = ({
                       </div>
                     </div>
 
+                    <Offers book={activeBook} token={adminToken} />
                     <div className="stack-sm">
                       <div className="row-between">
                         <span className="field__label">Upload drawings to pages</span>
@@ -727,10 +838,12 @@ export const StudioModal: React.FC<StudioModalProps> = ({
                         </div>
                       </div>
 
+                      {pending.length > 0 && <PageSigning files={pending} artist={activeBook.artistUsername || '@studio.archive'}
+                        cancel={() => setPending([])} submit={handleAddPages} />}
                       <UploadDropzone
-                        onFiles={(files) => void handleAddPages(files)}
+                        onFiles={files => setPending(Array.from(files).filter(f => f.type.startsWith('image/')))}
                         label="Click or drop drawings into this sketchbook"
-                        hint="Select multiple scans or photos at once. Uploaded straight to Cloudflare R2 and live at this book's URL."
+                        hint="Choose the position of your permanent artist signature before uploading."
                       />
                     </div>
 
@@ -930,7 +1043,7 @@ export const StudioModal: React.FC<StudioModalProps> = ({
                           try {
                             onNotify('Uploading artwork to lily R2…');
                             const uploaded = await uploadImageToR2(file, {
-                              kind: 'public',
+                              kind: 'artwork',
                               adminToken,
                               maxDimension: 1600,
                             });

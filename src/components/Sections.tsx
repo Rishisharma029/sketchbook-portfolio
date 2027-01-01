@@ -1,3 +1,6 @@
+import { usePublicWorks } from '../publicWorks';
+import { DetailControl, TiledDrawing } from './TiledDrawing';
+import type { Detail } from '../detail';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Plus,
@@ -9,9 +12,8 @@ import {
   Copy,
   Printer,
   Mail,
-  Download,
+  Crown,
   Lock,
-  LockOpen,
   Link2,
 } from 'lucide-react';
 import type {
@@ -28,7 +30,6 @@ import { BookCover } from './BookCover';
 
 interface SketchbooksViewProps {
   sketchbooks: Sketchbook[];
-  unlockedBookIds: string[];
   visitorMode: boolean;
   onOpenBook: (id: string) => void;
   onShareBook: (book: Sketchbook) => void;
@@ -39,7 +40,6 @@ interface SketchbooksViewProps {
 
 export const SketchbooksView: React.FC<SketchbooksViewProps> = ({
   sketchbooks,
-  unlockedBookIds,
   visitorMode,
   onOpenBook,
   onShareBook,
@@ -70,6 +70,7 @@ export const SketchbooksView: React.FC<SketchbooksViewProps> = ({
       <div className="section-header">
         <div className="header-title-row">
           <h1 className="page-title">Sketchbooks</h1>
+          <a className="quiet-pill" href="/verify" target="_blank" rel="noopener">Verify artwork</a>
           {years.length > 2 && (
             <div className="filter-pills" role="tablist" aria-label="Filter sketchbooks by year">
               {years.map((yr) => (
@@ -103,7 +104,6 @@ export const SketchbooksView: React.FC<SketchbooksViewProps> = ({
             0
           );
           const isLocked = Boolean(book.locked);
-          const isUnlockedSession = isLocked && unlockedBookIds.includes(book.id);
           return (
             <div key={book.id} className="sketchbook-card-wrap">
               <div className="sketchbook-card-actions">
@@ -122,47 +122,24 @@ export const SketchbooksView: React.FC<SketchbooksViewProps> = ({
                 <button
                   type="button"
                   className="card-action-btn"
-                  title={`Save "${book.title}" sketchbook`}
-                  aria-label={`Save ${book.title}`}
+                  title={`Save "${book.title}" with Premium`}
+                  aria-label={`Save ${book.title} with Premium`}
                   onClick={(e) => {
                     e.stopPropagation();
                     onSaveBook(book);
                   }}
                 >
-                  <Download size={13} strokeWidth={1.6} />
+                  <Crown size={13} strokeWidth={1.6} />
                 </button>
-                {(!visitorMode || isLocked) && (
+                {!visitorMode && (
                   <button
                     type="button"
-                    className={`card-action-btn ${
-                      isLocked && !isUnlockedSession ? 'card-action-btn--locked' : ''
-                    } ${isUnlockedSession ? 'card-action-btn--unlocked' : ''}`}
-                    title={
-                      !isLocked
-                        ? `Lock "${book.title}"`
-                        : isUnlockedSession
-                          ? `Re-lock "${book.title}"`
-                          : `Unlock "${book.title}"`
-                    }
-                    aria-label={
-                      !isLocked
-                        ? `Lock ${book.title}`
-                        : isUnlockedSession
-                          ? `Re-lock ${book.title}`
-                          : `Unlock ${book.title}`
-                    }
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onToggleLockBook(book);
-                    }}
+                    className="card-action-btn"
+                    title={isLocked ? 'Switch to Partial lock' : 'Switch to Complete lock'}
+                    aria-label={`Make ${book.title} ${isLocked ? 'public' : 'private'}`}
+                    onClick={() => onToggleLockBook(book)}
                   >
-                    {isLocked && !isUnlockedSession ? (
-                      <Lock size={12} strokeWidth={1.7} />
-                    ) : isUnlockedSession ? (
-                      <LockOpen size={12} strokeWidth={1.7} />
-                    ) : (
-                      <Lock size={12} strokeWidth={1.5} />
-                    )}
+                    <Lock size={12} strokeWidth={1.6} />
                   </button>
                 )}
               </div>
@@ -172,14 +149,9 @@ export const SketchbooksView: React.FC<SketchbooksViewProps> = ({
                 className="sketchbook-card"
                 onClick={() => onOpenBook(book.id)}
               >
-                <div className={`sketchbook-card__cover ${isLocked && !isUnlockedSession ? 'sketchbook-card__cover--locked' : ''}`}>
+                <div className="sketchbook-card__cover">
                   <div className="book-edge-depth" aria-hidden="true" />
                   <BookCover sketchbook={book} className="cover-photo" />
-                  {isLocked && !isUnlockedSession && (
-                    <div className="locked-overlay" aria-hidden="true">
-                      <Lock size={16} strokeWidth={1.6} />
-                    </div>
-                  )}
                 </div>
                 <div className="sketchbook-card__meta">
                   <div className="sketchbook-card__title">
@@ -187,7 +159,7 @@ export const SketchbooksView: React.FC<SketchbooksViewProps> = ({
                   </div>
                   <div className="sketchbook-card__sub">
                     {book.subtitle}
-                    {isLocked && !isUnlockedSession
+                    {isLocked
                       ? ` · Locked${book.pageCount ? ` (${book.pageCount})` : ''}`
                       : spreadCount > 0
                         ? ` · ${spreadCount} pp.`
@@ -239,19 +211,14 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
 }) => {
   const [selectedFilter, setSelectedFilter] = useState<string>('all');
   const [selectedArtworkId, setSelectedArtworkId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<Detail>(1);
 
-  const allWorks = useMemo(
-    () => collections.flatMap((c) => c.artworks),
-    [collections]
-  );
-
-  const visibleCollections = useMemo(
-    () =>
-      selectedFilter === 'all'
-        ? collections
-        : collections.filter((c) => c.id === selectedFilter),
-    [collections, selectedFilter]
-  );
+  const {works,loading,error,retry} = usePublicWorks();
+  const [query,setQuery] = useState('');
+  const [limit,setLimit] = useState(12);
+  const sources = [...new Set(works.map(w=>w.collectionId))];
+  const allWorks = works.filter(w=>(selectedFilter === 'all' || w.collectionId === selectedFilter) &&
+    [w.title,w.medium,w.year,w.collectionId,w.imageId].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
 
   const selectedIdx = allWorks.findIndex((w) => w.id === selectedArtworkId);
   const selectedArtwork = selectedIdx >= 0 ? allWorks[selectedIdx] : null;
@@ -273,86 +240,36 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
   return (
     <section className="page-section">
       <div className="section-header">
-        <div className="header-title-row">
-          <h1 className="page-title">Collections</h1>
-          {collections.length > 1 && (
-            <div className="filter-pills" role="tablist" aria-label="Filter collections">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={selectedFilter === 'all'}
-                className={`filter-pill ${selectedFilter === 'all' ? 'filter-pill--active' : ''}`}
-                onClick={() => setSelectedFilter('all')}
-              >
-                All
-              </button>
-              {collections.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={selectedFilter === c.id}
-                  className={`filter-pill ${selectedFilter === c.id ? 'filter-pill--active' : ''}`}
-                  onClick={() => setSelectedFilter(c.id)}
-                >
-                  {c.title}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {!visitorMode && collections[0] && (
-          <button
-            type="button"
-            className="quiet-action"
-            onClick={() => onAddArtwork(collections[0].id)}
-          >
-            <Plus size={14} strokeWidth={1.6} />
-            <span>Add work</span>
-          </button>
-        )}
+        <h1 className="page-title">Collections</h1>
+        {!visitorMode && <button className="quiet-action" type="button" onClick={()=>onAddArtwork(collections[0]?.id || '')}>Manage collections</button>}
       </div>
-
-      {visibleCollections.map((col) => (
-        <div key={col.id} className="collection-block">
-          <div className="collection-head">
-            <div>
-              <h2 className="collection-title">{col.title}</h2>
-              {col.description && <p className="body-copy muted">{col.description}</p>}
-            </div>
-            <span className="collection-year">{col.year}</span>
-          </div>
-
-          <div className="works-grid">
-            {col.artworks.map((work) => (
-              <button
-                key={work.id}
-                type="button"
-                className="work-card"
-                onClick={() => setSelectedArtworkId(work.id)}
-              >
-                <div className="work-card__frame">
-                  <img src={work.imageUrl} alt={work.title} />
-                  {work.status && work.status !== 'Available' && (
-                    <span className="work-badge">{work.status}</span>
-                  )}
-                </div>
-                <div className="work-card__meta">
-                  <div className="row-between">
-                    <span className="work-card__title">{work.title}</span>
-                    <span className="work-card__year">{work.year}</span>
-                  </div>
-                  <div className="work-card__sub">
-                    {work.medium}
-                    {work.dimensions ? ` · ${work.dimensions}` : ''}
-                  </div>
-                </div>
-              </button>
-            ))}
-          </div>
+      <div className="gallery-bar">
+        <div><div className="eyebrow">Public gallery</div><h2 className="editorial-heading">Latest drawings</h2></div>
+        <div className="gallery-controls">
+          <input type="search" className="input" aria-label="Search drawings" placeholder="Search by title, artist or ID"
+            value={query} onChange={e=>{setQuery(e.target.value);setLimit(12);}} />
+          <select className="input" aria-label="Filter by collection" value={selectedFilter}
+            onChange={e=>{setSelectedFilter(e.target.value);setLimit(12);}}>
+            <option value="all">All collections</option>
+            {sources.map(name=><option key={name} value={name}>{name}</option>)}
+          </select>
         </div>
-      ))}
+      </div>
+      {error && <p role="alert">{error} <button type="button" className="quiet-pill" onClick={retry}>Retry</button></p>}
+      <p className="gallery-total" role="status">{loading ? 'Loading public drawings…' : allWorks.length ?
+        allWorks.length + (allWorks.length===1?' drawing':' drawings') + ' · Newest first' : error ? '' : works.length ? 'No matching drawings. Try another title or collection.' : 'No drawings have been published yet.'}</p>
+      <div className="works-grid real-gallery">
+        {allWorks.slice(0,limit).map(work=><button type="button" key={work.id} className="work-card" onClick={()=>setSelectedArtworkId(work.id)}>
+          <div className="work-card__frame" onContextMenu={e=>e.preventDefault()}>
+            <TiledDrawing src={work.imageUrl} alt={work.title} className="collection-preview" style={{objectFit:'contain'}} />
+          </div>
+          <div className="work-card__meta">
+            <div className="work-card__title">{work.title}</div>
+            <div className="work-card__sub">{[work.collectionId,work.medium,work.year].filter(Boolean).join(' · ')}</div>
+          </div>
+        </button>)}
+      </div>
+      {allWorks.length>limit && <button type="button" className="quiet-pill gallery-more" onClick={()=>setLimit(n=>n+12)}>Show more drawings</button>}
 
       {selectedArtwork && (
         <div
@@ -403,8 +320,9 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
             </button>
           )}
 
-          <div className="lightbox__content" onClick={(e) => e.stopPropagation()}>
-            <img src={selectedArtwork.imageUrl} alt={selectedArtwork.title} />
+          <div className="lightbox__content" onContextMenu={e => e.preventDefault()} onClick={(e) => e.stopPropagation()}>
+            <TiledDrawing detail={detail} src={selectedArtwork.imageUrl} alt={selectedArtwork.title} className="collection-zoom" style={{objectFit: 'contain'}} />
+            <DetailControl level={detail} change={setDetail} />
             <div className="lightbox__caption">
               <div className="lightbox__title">{selectedArtwork.title}</div>
               <div className="muted small-copy">
@@ -416,6 +334,8 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
                 <p className="small-copy muted lightbox__notes">{selectedArtwork.notes}</p>
               )}
               <div className="lightbox__footer-row">
+                {selectedArtwork.bookSlug && <a className="quiet-pill" href={'#/sketchbooks/'+selectedArtwork.bookSlug}>Open sketchbook ↗</a>}
+                {selectedArtwork.imageId && <a className="quiet-pill" href={'/verify/'+selectedArtwork.imageId}>Verify artwork ↗</a>}
                 {selectedArtwork.status && (
                   <span className="lightbox__status">{selectedArtwork.status}</span>
                 )}
@@ -459,6 +379,8 @@ export const AboutView: React.FC<AboutViewProps> = ({
   onGoToCV,
   onNotify,
 }) => {
+  const {works} = usePublicWorks();
+  const feature = works.find(w=>w.title.toLowerCase().includes('pink lilies')) || works[0];
   const [copied, setCopied] = useState(false);
 
   const copyEmail = async () => {
@@ -490,6 +412,7 @@ export const AboutView: React.FC<AboutViewProps> = ({
 
       <div className="about-layout">
         <div className="about-text">
+          <div className="eyebrow">Studio Archive · {profile.location}</div>
           <p className="about-headline">{profile.aboutHeadline}</p>
           {profile.aboutParagraphs.map((para, i) => (
             <p key={i} className="body-copy">
@@ -498,39 +421,21 @@ export const AboutView: React.FC<AboutViewProps> = ({
           ))}
 
           <div className="about-details">
-            <div>
-              <span className="meta-label">Based in</span>
-              <span>{profile.location}</span>
-            </div>
-            <div>
-              <span className="meta-label">Email</span>
-              <button type="button" className="copy-inline-btn" onClick={() => void copyEmail()}>
-                <span>{profile.email}</span>
-                {copied ? <Check size={12} strokeWidth={1.7} /> : <Copy size={11} strokeWidth={1.6} />}
-              </button>
-            </div>
-            <div>
-              <span className="meta-label">Instagram</span>
-              <a
-                href={profile.instagramUrl || '#'}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-link"
-              >
-                {profile.instagramHandle} <ArrowUpRight size={12} strokeWidth={1.6} />
-              </a>
-            </div>
+            <div><span className="meta-label">Created by</span><span>Rishi Sharma</span></div>
+            <div><span className="meta-label">Based in</span><span>{profile.location}</span></div>
+            {profile.email && <button type="button" className="copy-inline-btn" onClick={() => void copyEmail()}>
+              {profile.email} {copied ? <Check size={12}/> : <Copy size={12}/>}
+            </button>}
           </div>
+          <div className="page-links"><a href="#/sketchbooks">Read the books ↗</a><a href="#/commissions">Get in touch ↗</a></div>
         </div>
-
-        {profile.aboutPhotoUrl && (
-          <figure className="about-photo">
-            <img src={profile.aboutPhotoUrl} alt={`${profile.artistName} studio`} />
-            <figcaption className="small-copy muted">
-              {profile.artistName} — studio table &amp; notebooks
-            </figcaption>
-          </figure>
-        )}
+        {profile.aboutPhotoUrl ? <figure className="about-photo"><img src={profile.aboutPhotoUrl} alt={profile.artistName}/></figure>
+          : feature && <figure className="about-photo">
+            <a href={feature.bookSlug ? '#/sketchbooks/'+feature.bookSlug : '#/collections'}>
+              <TiledDrawing className="about-drawing" src={feature.imageUrl} alt={feature.title} style={{objectFit:'contain'}}/>
+              <figcaption>{feature.title} <ArrowUpRight size={13}/><br/>{feature.collectionId} · {feature.medium}</figcaption>
+            </a>
+          </figure>}
       </div>
     </section>
   );
@@ -556,9 +461,6 @@ export const CVView: React.FC<CVViewProps> = ({
       <div className="section-header">
         <div>
           <h1 className="page-title">CV</h1>
-          <p className="print-only-meta">
-            {profile.artistName} · {profile.location} · {profile.email}
-          </p>
         </div>
         <div className="row-actions no-print">
           <button
@@ -579,6 +481,12 @@ export const CVView: React.FC<CVViewProps> = ({
       </div>
 
       <div className="cv-layout">
+        <header className="cv-intro">
+          <div className="eyebrow">Developer · {profile.location}</div>
+          <h2 className="editorial-heading">RISHI SHARMA</h2>
+          <p className="body-copy">I build web applications for artists. My work on Studio Archive covers how drawings are displayed, how artists manage their books and how visitors can check a credit.</p>
+          <div className="page-links no-print"><a href="#/collections">View the gallery ↗</a><a href="#/commissions">Contact me ↗</a></div>
+        </header>
         {sections.map((section) => (
           <div key={section.id} className="cv-section">
             <h2 className="cv-heading">{section.heading}</h2>
@@ -601,17 +509,14 @@ export const CVView: React.FC<CVViewProps> = ({
 /* ── COMMISSIONS ─────────────────────────────────────────────────── */
 
 const FORMAT_PRESETS = [
-  'A4 Ink Study',
-  'A3 Portrait on Cotton Rag',
-  'Large Format Drawing',
-  'Editorial / Book Illustration',
+  'Commission', 'Artwork inquiry', 'Copyright or credit', 'Privacy or unsubscribe', 'General question',
 ];
 
 interface CommissionsViewProps {
   profile: SiteProfile;
   prefillArtwork?: Artwork | null;
   onClearPrefill?: () => void;
-  onSubmitInquiry: (inquiry: Omit<CommissionInquiry, 'id' | 'createdAt'>) => void;
+  onSubmitInquiry: (inquiry: Omit<CommissionInquiry, 'id' | 'createdAt'>) => Promise<void>;
   onNotify: (msg: string) => void;
 }
 
@@ -637,15 +542,15 @@ export const CommissionsView: React.FC<CommissionsViewProps> = ({
     setSent(false);
   }, [prefillArtwork, profile.artistName]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !email.trim() || !message.trim()) return;
-    onSubmitInquiry({
+    try { await onSubmitInquiry({
       name: name.trim(),
       email: email.trim(),
       sizeOrType: sizeOrType.trim(),
       message: message.trim(),
-    });
+    }); } catch (err) { onNotify(err instanceof Error ? err.message : 'Please try again.'); return; }
     setName('');
     setEmail('');
     setSizeOrType('');
@@ -661,7 +566,7 @@ export const CommissionsView: React.FC<CommissionsViewProps> = ({
   return (
     <section className="page-section">
       <div className="section-header">
-        <h1 className="page-title">Commissions</h1>
+        <h1 className="page-title">Commissions &amp; contact</h1>
       </div>
 
       <div className="commissions-layout">
@@ -677,7 +582,7 @@ export const CommissionsView: React.FC<CommissionsViewProps> = ({
             ))}
           </ul>
 
-          <div className="row-actions" style={{ marginTop: 18 }}>
+          {profile.email && <div className="row-actions" style={{ marginTop: 18 }}>
             <button
               type="button"
               className="quiet-action"
@@ -693,7 +598,7 @@ export const CommissionsView: React.FC<CommissionsViewProps> = ({
               <Copy size={12} strokeWidth={1.6} />
               <span>Copy {profile.email}</span>
             </button>
-          </div>
+          </div>}
         </div>
 
         <div className="commissions-form-wrap">
@@ -708,7 +613,7 @@ export const CommissionsView: React.FC<CommissionsViewProps> = ({
           ) : (
             <form onSubmit={handleSubmit} className="stack-md">
               <div className="field">
-                <span className="field__label">Quick format selection</span>
+                <span className="field__label">What can we help with?</span>
                 <div className="format-chips">
                   {FORMAT_PRESETS.map((preset) => (
                     <button
@@ -745,16 +650,16 @@ export const CommissionsView: React.FC<CommissionsViewProps> = ({
                 />
               </label>
               <label className="field">
-                <span className="field__label">Piece / format / dimensions</span>
+                <span className="field__label">Subject or artwork ID</span>
                 <input
                   className="input"
                   value={sizeOrType}
                   onChange={(e) => setSizeOrType(e.target.value)}
-                  placeholder="e.g. A3 ink portrait on cotton paper"
+                  placeholder="Subject, size or artwork ID"
                 />
               </label>
               <label className="field">
-                <span className="field__label">Project note</span>
+                <span className="field__label">Message</span>
                 <textarea
                   className="textarea"
                   rows={4}
@@ -765,12 +670,13 @@ export const CommissionsView: React.FC<CommissionsViewProps> = ({
                 />
               </label>
               <div className="row-actions">
+                <a href="#/privacy" className="inline-link">Privacy Policy</a>
                 <button type="submit" className="btn-primary">
                   Send inquiry
                 </button>
-                <a href={mailtoHref} className="btn-secondary">
+                {profile.email && <a href={mailtoHref} className="btn-secondary">
                   Open in mail app
-                </a>
+                </a>}
               </div>
             </form>
           )}

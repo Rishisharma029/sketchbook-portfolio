@@ -8,16 +8,25 @@
     "directory": "../dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/s/*"]
+    "run_worker_first": ["/api/*", "/s/*", "/samples/*", "/verify", "/verify/*", "/robots.txt", "/sitemap.xml"]
   },
+  "images": { "binding": "IMAGES" },
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "ratelimits": [
+    { "name": "STUDIO_LIMIT", "namespace_id": "83940151", "simple": { "limit": 10, "period": 60 } },
+    { "name": "PUBLIC_LIMIT", "namespace_id": "83940152", "simple": { "limit": 40, "period": 60 } },
+    { "name": "READ_LIMIT", "namespace_id": "83940153", "simple": { "limit": 120, "period": 60 } }
+  ],
   "r2_buckets": [
     {
       "binding": "SKETCHBOOKS_BUCKET",
       "bucket_name": "lily"
-    }
+    },
+    { "binding": "BACKUPS", "bucket_name": "lily-archive-backups" }
   ],
   "observability": {
     "enabled": true,
+    "redact_query_string": true,
     "logs": { "enabled": true, "head_sampling_rate": 1 },
     "traces": { "enabled": true, "head_sampling_rate": 0.1 }
   }

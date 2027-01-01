@@ -18,8 +18,9 @@ import {
   VolumeX,
   Link2,
   GripVertical,
-  Download,
+  Crown,
   Lock,
+  Settings,
   SlidersHorizontal,
   RotateCcw,
   Sun,
@@ -28,7 +29,12 @@ import {
 import type { Sketchbook, SketchbookPage, PageMode } from '../types';
 import { getSketchbookSlug, getSketchbookUrl } from '../db';
 import { uploadFilesToSketchbookPages } from '../api';
+import { PageSigning, type Signing } from './PageSigning';
 import { playPageFlipSound } from '../sound';
+import { DetailControl, TiledDrawing } from './TiledDrawing';
+import type { Detail } from '../detail';
+import { Offers } from './Offers';
+import { Feedback } from './Feedback';
 import { BookCover } from './BookCover';
 
 interface SketchbookReaderProps {
@@ -40,6 +46,9 @@ interface SketchbookReaderProps {
   onClose: () => void;
   onSaveSketchbook: () => void;
   onLockAction: () => void;
+  onSettings: () => void;
+  paused: boolean;
+  fromStudio: boolean;
   onUpdateSketchbook: (updated: Sketchbook) => void;
   onNotify: (msg: string) => void;
 }
@@ -120,6 +129,9 @@ export const SketchbookReader: React.FC<SketchbookReaderProps> = ({
   onClose,
   onSaveSketchbook,
   onLockAction,
+  onSettings,
+  paused,
+  fromStudio,
   onUpdateSketchbook,
   onNotify,
 }) => {
@@ -127,8 +139,10 @@ export const SketchbookReader: React.FC<SketchbookReaderProps> = ({
   const [currentIdx, setCurrentIdx] = useState(0);
   const [flipDir, setFlipDir] = useState<'next' | 'prev' | null>(null);
   const [zoomed, setZoomed] = useState(false);
+  const [detail, setDetail] = useState<Detail>(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isPanning, setIsPanning] = useState(false);
+  const [offerOpen, setOfferOpen] = useState(false);
   const [showOverview, setShowOverview] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
   const [showAdjust, setShowAdjust] = useState(false);
@@ -262,6 +276,12 @@ export const SketchbookReader: React.FC<SketchbookReaderProps> = ({
   };
 
   useEffect(() => {
+    if (offerOpen) {
+      const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') setOfferOpen(false); };
+      window.addEventListener('keydown', escape);
+      return () => window.removeEventListener('keydown', escape);
+    }
+    if (paused) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.key === 'Escape') {
@@ -284,8 +304,14 @@ export const SketchbookReader: React.FC<SketchbookReaderProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  const handleUploadFiles = async (files: FileList | File[]) => {
-    if (!adminToken) {
+  const [pending, setPending] = useState<File[]>([]);
+  const handleUploadFiles = (files: FileList) => {
+    if (!visitorMode) setPending(Array.from(files).filter(f => f.type.startsWith('image/')));
+  };
+  const signAndUpload = async (signing: Signing) => {
+    const files = pending;
+    setPending([]);
+    if (visitorMode || !adminToken) {
       onNotify('Sign in to Studio to upload drawings.');
       return;
     }
@@ -295,7 +321,7 @@ export const SketchbookReader: React.FC<SketchbookReaderProps> = ({
         files,
         uploadMode,
         getSketchbookSlug(sketchbook),
-        adminToken
+        adminToken, signing
       );
       if (added.length === 0) {
         onNotify('Please select image files (PNG, JPG, or WebP).');
@@ -471,6 +497,9 @@ export const SketchbookReader: React.FC<SketchbookReaderProps> = ({
       />
 
       {/* Top Bar */}
+      {!visitorMode && pending.length > 0 && <PageSigning files={pending}
+        artist={sketchbook.artistUsername || '@studio.archive'} cancel={() => setPending([])}
+        submit={signAndUpload} />}
       <header className="reader-top">
         <div className="reader-meta">
           <span className="reader-meta__title">{sketchbook.title}</span>
@@ -478,6 +507,13 @@ export const SketchbookReader: React.FC<SketchbookReaderProps> = ({
         </div>
 
         <div className="reader-actions">
+          {!visitorMode && (
+            <button type="button" className="reader-text-btn reader-settings" onClick={onSettings}
+              title="Cover, colours, details, visibility and pages" aria-label="Sketchbook settings">
+              <Settings size={15} strokeWidth={1.6} />
+              <span>Settings</span>
+            </button>
+          )}
           <button
             type="button"
             className={`reader-text-btn ${showInfo ? 'reader-text-btn--active' : ''}`}
@@ -491,9 +527,9 @@ export const SketchbookReader: React.FC<SketchbookReaderProps> = ({
             type="button"
             className="reader-text-btn"
             onClick={onSaveSketchbook}
-            title="Save this sketchbook as a file"
+            title="Save with Premium" aria-label="Save with Premium"
           >
-            <Download size={14} strokeWidth={1.5} />
+            <Crown size={14} strokeWidth={1.5} />
             <span className="hide-mobile">Save</span>
           </button>
           {!visitorMode && (
@@ -501,21 +537,10 @@ export const SketchbookReader: React.FC<SketchbookReaderProps> = ({
               type="button"
               className="reader-text-btn"
               onClick={onLockAction}
-              title={sketchbook.locked ? 'Re-lock this sketchbook' : 'Lock this sketchbook with a passcode'}
+              title={sketchbook.locked ? 'Switch to Partial lock' : 'Switch to Complete lock'}
             >
               <Lock size={13} strokeWidth={1.5} />
-              <span className="hide-mobile">{sketchbook.locked ? 'Lock now' : 'Lock'}</span>
-            </button>
-          )}
-          {visitorMode && sketchbook.locked && (
-            <button
-              type="button"
-              className="reader-text-btn"
-              onClick={onLockAction}
-              title="Re-lock this sketchbook"
-            >
-              <Lock size={13} strokeWidth={1.5} />
-              <span className="hide-mobile">Lock now</span>
+              <span className="hide-mobile">{sketchbook.locked ? 'Make public' : 'Make private'}</span>
             </button>
           )}
           <button
@@ -559,14 +584,27 @@ export const SketchbookReader: React.FC<SketchbookReaderProps> = ({
             {theme === 'dark' ? <Sun size={14} strokeWidth={1.5} /> : <Moon size={14} strokeWidth={1.5} />}
           </button>
           <button type="button" className="reader-text-btn" onClick={onClose}>
-            <span>Close</span>
+            <span>{fromStudio ? 'Books' : 'Close'}</span>
           </button>
         </div>
       </header>
 
+      {visitorMode && !sketchbook.locked && !zoomed && (
+        <div className="offer-strip">
+          {sketchbook.purchasePrice && <span>Book from ₹{sketchbook.purchasePrice.toLocaleString('en-IN')}</span>}
+          {sketchbook.savePrice && <span>Download from ₹{sketchbook.savePrice.toLocaleString('en-IN')}</span>}
+          <button className="quiet-pill" onClick={() => setOfferOpen(true)}>Make an offer</button>
+        </div>
+      )}
+      {offerOpen && visitorMode && !sketchbook.locked && (
+        <Offers book={sketchbook} onClose={() => setOfferOpen(false)} />
+      )}
+
       {/* Main Book Stage */}
       <div
-        className={`reader-stage ${zoomed ? 'reader-stage--zoomed' : ''} ${
+        onContextMenu={e => e.preventDefault()}
+        onDragStart={e => e.preventDefault()}
+        className={`reader-stage ${visitorMode ? 'protected-art' : ''} ${zoomed ? 'reader-stage--zoomed' : ''} ${
           isPanning ? 'reader-stage--panning' : ''
         }`}
         onDoubleClick={() => {
@@ -611,6 +649,11 @@ export const SketchbookReader: React.FC<SketchbookReaderProps> = ({
               : undefined
           }
         >
+          {visitorMode && slot.kind === 'cover' && (
+            <div className="art-mark" aria-hidden="true">
+              {[0, 1, 2].map(i => <span key={i}>© {sketchbook.title}</span>)}
+            </div>
+          )}
           {/* Left & Right dynamic paper-stack edges */}
           {slot.kind !== 'cover' && slot.kind !== 'empty' && (
             <>
@@ -647,7 +690,7 @@ export const SketchbookReader: React.FC<SketchbookReaderProps> = ({
 
           {/* COVER */}
           {slot.kind === 'cover' && (
-            <div className="book-cover-sheet" onClick={() => !zoomed && goNext()}>
+            <div className="book-cover-sheet" style={fromStudio ? { viewTransitionName: 'studio-cover' } : undefined} onClick={() => !zoomed && goNext()}>
               <div className="cover-thickness" aria-hidden="true" />
               <BookCover
                 sketchbook={sketchbook}
@@ -692,7 +735,8 @@ export const SketchbookReader: React.FC<SketchbookReaderProps> = ({
           {/* FULL DOUBLE-PAGE SPREAD */}
           {slot.kind === 'spread' && (
             <div className="book-open-sheet">
-              <img
+              <TiledDrawing
+                detail={detail}
                 src={slot.page.imageUrl}
                 alt={slot.page.caption || `${sketchbook.title} pages ${slot.startNum}–${slot.endNum}`}
                 className="book-spread-img"
@@ -714,7 +758,8 @@ export const SketchbookReader: React.FC<SketchbookReaderProps> = ({
           {slot.kind === 'pair' && (
             <div className="book-open-sheet book-open-sheet--pair">
               <div className="book-half book-half--left">
-                <img
+                <TiledDrawing
+                  detail={detail}
                   src={slot.left.imageUrl}
                   alt={slot.left.caption || `Page ${slot.startNum}`}
                   className="book-single-img"
@@ -724,7 +769,8 @@ export const SketchbookReader: React.FC<SketchbookReaderProps> = ({
               </div>
               <div className="book-half book-half--right">
                 {slot.right ? (
-                  <img
+                  <TiledDrawing
+                    detail={detail}
                     src={slot.right.imageUrl}
                     alt={slot.right.caption || `Page ${slot.endNum}`}
                     className="book-single-img"
@@ -786,6 +832,15 @@ export const SketchbookReader: React.FC<SketchbookReaderProps> = ({
                 {currentDate && <div className="small-copy muted">{currentDate}</div>}
               </div>
             )}
+            <div className="registry-info">
+              {sketchbook.accountId && <>Studio account<code>{sketchbook.accountId}</code></>}
+              {(slot.kind === 'spread' ? [slot.page.imageId] : slot.kind === 'pair'
+                ? [slot.left.imageId, slot.right?.imageId] : [sketchbook.coverImageId]).map((id,i) => id &&
+                <div key={i}>{slot.kind === 'pair' ? (i ? 'Right' : 'Left') : ''} Image ID
+                  <code>{sketchbook.locked ? id : <a href={'/verify/' + id} target="_blank" rel="noopener">{id}</a>}</code>
+                </div>)}
+              {sketchbook.platformId && <>Platform ID<code>{sketchbook.platformId}</code></>}
+            </div>
             <div className="reader-info-card__keys">
               ← → Flip &nbsp;·&nbsp; R Rotate &nbsp;·&nbsp; Double-click Zoom &nbsp;·&nbsp; Esc Close
             </div>
@@ -797,7 +852,7 @@ export const SketchbookReader: React.FC<SketchbookReaderProps> = ({
         )}
 
         {/* Minimal Page Adjust Popover */}
-        {showAdjust && (slot.kind === 'spread' || slot.kind === 'pair') && (() => {
+        {!visitorMode && showAdjust && (slot.kind === 'spread' || slot.kind === 'pair') && (() => {
           const targetPage =
             slot.kind === 'spread'
               ? slot.page
@@ -945,8 +1000,24 @@ export const SketchbookReader: React.FC<SketchbookReaderProps> = ({
         })()}
       </div>
 
+      {!zoomed && !showOverview && !showAdjust && !showInfo && !paused && (
+        <Feedback
+          key={JSON.stringify(slot.kind === 'spread' ? [slot.page.id] : slot.kind === 'pair' ? [slot.left.id, slot.right?.id] : [])}
+          slug={getSketchbookSlug(sketchbook)}
+          token={adminToken}
+          drawings={slot.kind === 'spread'
+            ? [{ id: slot.page.id, label: 'This sketch' }]
+            : slot.kind === 'pair'
+              ? [{ id: slot.left.id, label: slot.right ? 'Left sketch' : 'This sketch' },
+                ...(slot.right ? [{ id: slot.right.id, label: 'Right sketch' }] : [])]
+              : []}
+        />
+      )}
+
       {/* Bottom Controls — matching the video rhythm + tactile audio */}
       <footer className="reader-bottom">
+        {(slot.kind === 'spread' || slot.kind === 'pair') &&
+          <DetailControl level={detail} change={setDetail} />}
         <div className="reader-bottom__group">
           <button
             type="button"

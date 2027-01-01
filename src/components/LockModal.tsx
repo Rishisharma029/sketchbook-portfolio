@@ -1,32 +1,17 @@
 import React, { useState } from 'react';
-import { Lock, LockOpen, X, Eye, EyeOff } from 'lucide-react';
+import { Lock, LockOpen, X } from 'lucide-react';
 import type { Sketchbook } from '../types';
 
-export type LockModalMode = 'set' | 'unlock' | 'remove';
+export type LockModalMode = 'set' | 'remove';
 
 interface LockModalProps {
   sketchbook: Sketchbook;
   mode: LockModalMode;
-  actionLabel?: string; // 'open' | 'save'
   onClose: () => void;
-  onSetLock: (passcode: string, hint: string) => Promise<void>;
-  onUnlock: (passcode: string) => Promise<void>;
-  onRemoveLock: (passcode: string) => Promise<void>;
+  onConfirm: () => Promise<void>;
 }
 
-export const LockModal: React.FC<LockModalProps> = ({
-  sketchbook,
-  mode,
-  actionLabel = 'open',
-  onClose,
-  onSetLock,
-  onUnlock,
-  onRemoveLock,
-}) => {
-  const [passcode, setPasscode] = useState('');
-  const [confirmPass, setConfirmPass] = useState('');
-  const [hint, setHint] = useState(sketchbook.passwordHint || '');
-  const [showPass, setShowPass] = useState(false);
+export const LockModal: React.FC<LockModalProps> = ({ sketchbook, mode, onClose, onConfirm }) => {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -34,57 +19,25 @@ export const LockModal: React.FC<LockModalProps> = ({
     e.preventDefault();
     setError('');
 
-    const cleaned = passcode.trim();
-    if (mode !== 'remove' && !cleaned) {
-      setError('Please enter a passcode.');
-      return;
-    }
-
     setBusy(true);
     try {
-      if (mode === 'set') {
-        if (cleaned.length < 3) {
-          setError('Use at least 3 characters.');
-          return;
-        }
-        if (cleaned !== confirmPass.trim()) {
-          setError('Passcodes do not match.');
-          return;
-        }
-        await onSetLock(cleaned, hint.trim());
-        return;
-      }
-
-      if (mode === 'remove') {
-        await onRemoveLock(cleaned);
-      } else {
-        await onUnlock(cleaned);
-      }
+      await onConfirm();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Incorrect passcode. Please try again.');
+      setError(err instanceof Error ? err.message : 'Could not change visibility.');
     } finally {
       setBusy(false);
     }
   };
 
-  const heading =
-    mode === 'set'
-      ? 'Lock sketchbook'
-      : mode === 'remove'
-        ? 'Remove sketchbook lock'
-        : 'Sketchbook locked';
-
-  const description =
-    mode === 'set'
-      ? `Protect "${sketchbook.title}" on the server. Anyone visiting its URL will need this passcode to view, save, or edit its pages.`
-      : mode === 'remove'
-        ? `Enter the current passcode to permanently unlock "${sketchbook.title}" on the server.`
-        : `Enter the passcode to ${actionLabel} "${sketchbook.title}".`;
+  const heading = mode === 'set' ? 'Enable Complete lock?' : 'Switch to Partial lock?';
+  const description = mode === 'set'
+    ? `Only authorized Studio accounts will be able to view and edit “${sketchbook.title}” in Studio. Shared links will stop working for visitors.`
+    : `Anyone can view the drawings in “${sketchbook.title}”. Only authorized Studio accounts can edit or upload drawings.`;
 
   return (
     <div
       className="modal-backdrop"
-      onClick={onClose}
+      onClick={busy ? undefined : onClose}
       role="dialog"
       aria-modal="true"
       aria-label={heading}
@@ -99,7 +52,7 @@ export const LockModal: React.FC<LockModalProps> = ({
             )}
             <h2 className="modal-title">{heading}</h2>
           </div>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
+          <button type="button" className="icon-btn" onClick={busy ? undefined : onClose} aria-label="Close">
             <X size={16} strokeWidth={1.5} />
           </button>
         </div>
@@ -109,68 +62,6 @@ export const LockModal: React.FC<LockModalProps> = ({
             {description}
           </p>
 
-          <label className="field">
-            <span className="field__label">
-              {mode === 'set' ? 'New passcode' : 'Passcode'}
-            </span>
-            <div className="password-input-wrap">
-              <input
-                type={showPass ? 'text' : 'password'}
-                className="input"
-                autoFocus
-                required={mode !== 'remove'}
-                value={passcode}
-                onChange={(e) => {
-                  setPasscode(e.target.value);
-                  if (error) setError('');
-                }}
-                placeholder={mode === 'remove' ? 'Optional (admin authorized)' : 'Enter passcode'}
-              />
-              <button
-                type="button"
-                className="password-eye-btn"
-                onClick={() => setShowPass((v) => !v)}
-                aria-label={showPass ? 'Hide passcode' : 'Show passcode'}
-              >
-                {showPass ? <EyeOff size={14} /> : <Eye size={14} />}
-              </button>
-            </div>
-          </label>
-
-          {mode === 'set' && (
-            <>
-              <label className="field">
-                <span className="field__label">Confirm passcode</span>
-                <input
-                  type={showPass ? 'text' : 'password'}
-                  className="input"
-                  required
-                  value={confirmPass}
-                  onChange={(e) => {
-                    setConfirmPass(e.target.value);
-                    if (error) setError('');
-                  }}
-                  placeholder="Re-enter passcode"
-                />
-              </label>
-
-              <label className="field">
-                <span className="field__label">Hint (optional)</span>
-                <input
-                  type="text"
-                  className="input"
-                  value={hint}
-                  onChange={(e) => setHint(e.target.value)}
-                  placeholder="Shown if someone forgets the passcode"
-                />
-              </label>
-            </>
-          )}
-
-          {mode !== 'set' && sketchbook.passwordHint && (
-            <div className="lock-hint">Hint: {sketchbook.passwordHint}</div>
-          )}
-
           {error && (
             <div className="lock-error" role="alert">
               {error}
@@ -178,19 +69,11 @@ export const LockModal: React.FC<LockModalProps> = ({
           )}
 
           <div className="modal-actions row-actions" style={{ justifyContent: 'flex-end' }}>
-            <button type="button" className="btn-secondary" onClick={onClose} disabled={busy}>
+            <button type="button" className="btn-secondary" onClick={busy ? undefined : onClose} disabled={busy}>
               Cancel
             </button>
             <button type="submit" className="btn-primary" disabled={busy}>
-              {busy
-                ? 'Verifying…'
-                : mode === 'set'
-                  ? 'Lock sketchbook'
-                  : mode === 'remove'
-                    ? 'Remove lock'
-                    : actionLabel === 'save'
-                      ? 'Unlock & Save'
-                      : 'Unlock & Open'}
+              {busy ? 'Saving…' : mode === 'set' ? 'Enable Complete lock' : 'Enable Partial lock'}
             </button>
           </div>
         </form>

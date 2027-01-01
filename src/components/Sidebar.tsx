@@ -20,7 +20,10 @@ const NAV_ITEMS: { id: ActiveSection; label: string }[] = [
   { id: 'about', label: 'About' },
   { id: 'cv', label: 'CV' },
   { id: 'sketchbooks', label: 'Sketchbooks' },
-  { id: 'commissions', label: 'Commissions' },
+  { id: 'commissions', label: 'Commissions & contact' },
+  { id: 'terms', label: 'Terms & Conditions' },
+  { id: 'privacy', label: 'Privacy Policy' },
+  { id: 'rights', label: 'Artwork rights' },
 ];
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -97,7 +100,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   key={item.id}
                   type="button"
                   onClick={() => handleNav(item.id)}
-                  className={`nav-link ${isActive ? 'nav-link--active' : ''}`}
+                  className={`nav-link nav-${item.id} ${isActive ? 'nav-link--active' : ''}`}
                   aria-current={isActive ? 'page' : undefined}
                 >
                   {item.label}
@@ -105,6 +108,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               );
             })}
 
+            <a className="nav-link nav-registry" href="/verify">Verify artwork ↗</a>
             <button
               type="button"
               onClick={() => {
@@ -148,7 +152,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <span>Newsletter</span>
           </button>
 
-          <a
+          {profile.instagramUrl && profile.instagramUrl !== 'https://instagram.com/' && <a
             href={profile.instagramUrl || '#'}
             target="_blank"
             rel="noreferrer"
@@ -156,7 +160,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           >
             <Instagram size={13} strokeWidth={1.5} />
             <span>Instagram</span>
-          </a>
+          </a>}
         </div>
       </aside>
     </>

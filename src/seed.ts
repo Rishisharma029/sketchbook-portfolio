@@ -3,295 +3,82 @@ import type { PortfolioData } from './types';
 export function createSeedData(): PortfolioData {
   return {
     version: 2,
-    visitorMode: false,
+    visitorMode: true,
     profile: {
-      artistName: 'Studio Archive',
-      location: 'Berlin / London',
-      email: 'hello@studioarchive.art',
-      instagramHandle: '@studio.archive',
-      instagramUrl: 'https://instagram.com/',
-      aboutHeadline: 'Drawings, notebooks, and works on paper gathered from daily observation.',
-      aboutParagraphs: [
-        'This archive brings together finished works on paper alongside unedited pocket sketchbooks kept across cafés, train rides, and late studio nights.',
-        'Each sketchbook is presented cover-to-cover so you can turn through raw ink studies, unfinished notes, and spontaneous observations exactly as they happened on the page.',
-        'Open the Studio icon in the sidebar anytime to rename this portfolio, update your bio and CV, or click directly inside any sketchbook to upload new drawings.',
-      ],
-      aboutPhotoUrl: './samples/studio.jpg',
-      commissionsStatus: 'Open for select commissions — 2026',
-      commissionsIntro:
-        'Available for original ink and graphite portraits, works on heavy cotton rag paper, and bespoke editorial illustrations. Share a short note about what you have in mind and preferred dimensions.',
-      commissionsNotes: [
-        'Typical turnaround is 2–4 weeks depending on scale and paper drying time.',
-        'Every work is signed on the front or verso and shipped flat in archival glassine.',
-        'Worldwide tracked shipping available directly from the studio.',
-      ],
-      newsletterText:
-        'Occasional notes when a new sketchbook is scanned, prints are released, or an exhibition opens. No noise.',
-    },
-    sketchbooks: [
-      {
-        id: 'sb_blue_2024',
-        slug: 'usa-istanbul-budapest-vienna',
-        title: 'USA, Istanbul, Budapest, Vienna',
-        subtitle: 'Sketchbook 2024',
-        year: '2024',
-        coverUrl: './samples/cover-blue.jpg',
-        paperNote: '120 gsm acid-free cotton paper · 0.2 mm fine-liner & colored pencil',
-        description:
-          'Hardcover travel sketchbook filled with café portraits, fine-liner observations, and loose ink studies carried across four cities.',
-        createdAt: 1730000000000,
-        pages: [
-          {
-            id: 'pg_b1',
-            imageUrl: './samples/spread-cafe.jpg',
-            mode: 'spread',
-            rotation: 0,
-            caption: 'Morning café window study & portrait',
-            date: 'Istanbul · March 2024',
-            createdAt: 1730000001000,
-          },
-          {
-            id: 'pg_b2',
-            imageUrl: './samples/spread-botanical.jpg',
-            mode: 'spread',
-            rotation: 0,
-            caption: 'Spirals, crimson pencil & stone arches',
-            date: 'Budapest · May 2024',
-            createdAt: 1730000002000,
-          },
-          {
-            id: 'pg_b3',
-            imageUrl: './samples/spread-bottle.jpg',
-            mode: 'spread',
-            rotation: 0,
-            caption: 'Crushed water bottle & charcoal eye study',
-            date: 'Vienna · July 2024',
-            createdAt: 1730000003000,
-          },
-          {
-            id: 'pg_b4',
-            imageUrl: './samples/spread-street.jpg',
-            mode: 'spread',
-            rotation: 0,
-            caption: 'Tram square figures, graphite & warm wash',
-            date: 'Vienna · September 2024',
-            createdAt: 1730000004000,
-          },
-        ],
-      },
-      {
-        id: 'sb_black_2024',
-        slug: 'london-cologne',
-        title: 'London, Cologne',
-        subtitle: 'Sketchbook 2024',
-        year: '2024',
-        coverUrl: './samples/cover-black.jpg',
-        paperNote: '140 gsm natural cream stock · Graphite, ballpoint & diluted ink',
-        description:
-          'Matte black linen pocket sketchbook — quiet evening figures, quick tram gestures, and raw contour lines between trains.',
-        createdAt: 1720000000000,
-        pages: [
-          {
-            id: 'pg_k1',
-            imageUrl: './samples/spread-street.jpg',
-            mode: 'spread',
-            rotation: 0,
-            caption: 'Rainy afternoon crossing near the square',
-            date: 'Cologne · April 2024',
-            createdAt: 1720000001000,
-          },
-          {
-            id: 'pg_k2',
-            imageUrl: './samples/spread-bottle.jpg',
-            mode: 'spread',
-            rotation: 0,
-            caption: 'Still life contour study & eye fragment',
-            date: 'London · August 2024',
-            createdAt: 1720000002000,
-          },
-          {
-            id: 'pg_k3',
-            imageUrl: './samples/spread-cafe.jpg',
-            mode: 'spread',
-            rotation: 0,
-            caption: 'Table across the corner room',
-            date: 'London · November 2024',
-            createdAt: 1720000003000,
-          },
-        ],
-      },
-      {
-        id: 'sb_linen_2025',
-        slug: 'quiet-mornings-lisbon',
-        title: 'Quiet Mornings, Lisbon',
-        subtitle: 'Sketchbook 2025',
-        year: '2025',
-        coverUrl: '',
-        coverColor: '#4c5344',
-        coverInk: '#f1f0ea',
-        paperNote: '130 gsm cold-press cotton · Soft graphite & sepia ink',
-        description:
-          'Olive clothbound notebook started during a winter residency — sunlight across plaster walls, coffee cups, and slow street notes.',
-        createdAt: 1740000000000,
-        pages: [
-          {
-            id: 'pg_l1',
-            imageUrl: './samples/spread-botanical.jpg',
-            mode: 'spread',
-            rotation: 0,
-            caption: 'Courtyard arches & botanical linework',
-            date: 'Lisbon · January 2025',
-            createdAt: 1740000001000,
-          },
-          {
-            id: 'pg_l2',
-            imageUrl: './samples/spread-cafe.jpg',
-            mode: 'spread',
-            rotation: 0,
-            caption: 'Notebook study across the espresso counter',
-            date: 'Lisbon · February 2025',
-            createdAt: 1740000002000,
-          },
-        ],
-      },
-    ],
-    collections: [
-      {
-        id: 'col_paper_2024',
-        title: 'Works on Paper',
-        year: '2024—2025',
-        description:
-          'Selected larger-format ink, charcoal, and mixed media studies pulled from studio notebooks.',
-        artworks: [
-          {
-            id: 'art_1',
-            title: 'Evening Café Portrait',
-            year: '2024',
-            medium: 'Fine-liner ink on cotton rag',
-            dimensions: '42 × 29.7 cm',
-            imageUrl: './samples/spread-cafe.jpg',
-            collectionId: 'col_paper_2024',
-            status: 'Available',
-            notes: 'Drawn on location from observation and finished in the studio.',
-          },
-          {
-            id: 'art_2',
-            title: 'Labyrinth & Arches',
-            year: '2024',
-            medium: 'Ballpoint pen & colored pencil on paper',
-            dimensions: '42 × 29.7 cm',
-            imageUrl: './samples/spread-botanical.jpg',
-            collectionId: 'col_paper_2024',
-            status: 'Available',
-            notes: 'Layered architectural memory study with crimson pencil accents.',
-          },
-          {
-            id: 'art_4',
-            title: 'Studio Table',
-            year: '2025',
-            medium: 'Archival pigment print (edition of 10)',
-            dimensions: '50 × 50 cm',
-            imageUrl: './samples/studio.jpg',
-            collectionId: 'col_paper_2024',
-            status: 'Available',
-            notes: 'Signed, numbered archival print on matte museum rag paper.',
-          },
-        ],
-      },
-      {
-        id: 'col_transit_2024',
-        title: 'Transit Studies',
-        year: '2024',
-        description:
-          'Rapid observations drawn while moving through train stations, city squares, and overnight stops.',
-        artworks: [
-          {
-            id: 'art_3',
-            title: 'Transit Square II',
-            year: '2024',
-            medium: 'Graphite & ink wash on heavyweight paper',
-            dimensions: '42 × 29.7 cm',
-            imageUrl: './samples/spread-street.jpg',
-            collectionId: 'col_transit_2024',
-            status: 'Sold',
-            notes: 'Private collection, Cologne.',
-          },
-          {
-            id: 'art_5',
-            title: 'Still Life & Gaze',
-            year: '2024',
-            medium: 'Fine-liner ink & graphite on cotton paper',
-            dimensions: '29.7 × 21 cm',
-            imageUrl: './samples/spread-bottle.jpg',
-            collectionId: 'col_transit_2024',
-            status: 'Private collection',
-            notes: 'Quick contour study drawn waiting for the night train.',
-          },
-        ],
-      },
-    ],
+  "artistName": "Studio Archive",
+  "location": "India",
+  "email": "",
+  "instagramHandle": "",
+  "instagramUrl": "",
+  "aboutHeadline": "A place to turn the pages of an artist’s sketchbook.",
+  "aboutParagraphs": [
+    "I’m Rishi Sharma, a developer based in India. I built Studio Archive because I wanted people to see the pages around a finished drawing, too. A quick study on one page can make you look twice at the next.",
+    "In Sketchbooks, you can read each book in the order the artist chose. Collections brings together the latest public work. Open a drawing to look closer at the lines, then follow it back to the book it came from.",
+    "Artists choose what to share, set starting prices and decide which offers to accept. You can leave a comment, ask about a commission or use the artwork registry to check a credit."
+  ],
+  "aboutPhotoUrl": "",
+  "commissionsStatus": "Contact the studio",
+  "commissionsIntro": "Use this form to ask about a drawing, propose a commission or contact Rishi about Studio Archive.",
+  "commissionsNotes": [
+    "For a commission, include the subject, format, budget and preferred date.",
+    "For an existing work, include the sketchbook title or image ID.",
+    "For privacy or copyright requests, describe the issue and include the relevant link. Please leave out passwords and payment details."
+  ],
+  "newsletterText": "Sign up for occasional news about new sketchbooks and drawings. You can unsubscribe through the contact form."
+},
     cv: [
+  {
+    "id": "studio",
+    "heading": "Selected work",
+    "entries": [
       {
-        id: 'cv_solo',
-        heading: 'Selected Exhibitions',
-        entries: [
-          {
-            id: 'cve_1',
-            year: '2025',
-            text: 'Unfolded Pages — Group Exhibition, Atelier Nord',
-            location: 'Berlin',
-          },
-          {
-            id: 'cve_2',
-            year: '2024',
-            text: 'Lines From Transit — Open Studio Presentation',
-            location: 'Cologne',
-          },
-          {
-            id: 'cve_3',
-            year: '2024',
-            text: 'Small Works on Paper — Gallery Show',
-            location: 'London',
-          },
-        ],
+        "id": "archive",
+        "year": "Studio Archive",
+        "text": "Built the sketchbook reader and gallery. Artists can arrange pages, sign uploads and choose which books to publish."
       },
       {
-        id: 'cv_edu',
-        heading: 'Education & Residencies',
-        entries: [
-          {
-            id: 'cve_4',
-            year: '2023',
-            text: 'Summer Drawing Residency, Kunsthalle Paper Workshop',
-            location: 'Vienna',
-          },
-          {
-            id: 'cve_5',
-            year: '2021—2024',
-            text: 'B.A. Fine Art & Visual Practice',
-            location: 'Berlin',
-          },
-        ],
+        "id": "registry",
+        "year": "Art registry",
+        "text": "Created a public lookup for artwork IDs and a private record of uploads for artists."
       },
       {
-        id: 'cv_pub',
-        heading: 'Publications & Zines',
-        entries: [
-          {
-            id: 'cve_6',
-            year: '2024',
-            text: 'Sketchbook Vol. I — Self-published saddle-stitched zine (edition of 50)',
-            location: 'Istanbul / Berlin',
-          },
-          {
-            id: 'cve_7',
-            year: '2025',
-            text: 'Quiet Mornings — Risograph booklet (edition of 30)',
-            location: 'Lisbon',
-          },
-        ],
+        "id": "tools",
+        "year": "Artist tools",
+        "text": "Built the tools for comments, price offers, commission requests and Premium downloads."
+      }
+    ]
+  },
+  {
+    "id": "education",
+    "heading": "Education",
+    "entries": [
+      {
+        "id": "bca",
+        "year": "2025 – present",
+        "text": "Bachelor of Computer Applications (BCA)",
+        "location": "India"
+      }
+    ]
+  },
+  {
+    "id": "skills",
+    "heading": "Technical skills",
+    "entries": [
+      {
+        "id": "frontend",
+        "year": "Interface",
+        "text": "React, TypeScript, CSS and Canvas"
       },
-    ],
+      {
+        "id": "backend",
+        "year": "Backend",
+        "text": "Cloudflare Workers, R2 storage and API development"
+      }
+    ]
+  }
+],
+    sketchbooks: [],
+    collections: [],
     newsletterSubscribers: [],
     inquiries: [],
   };

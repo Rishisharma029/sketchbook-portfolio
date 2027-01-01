@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Flower2, X, Eye, EyeOff } from 'lucide-react';
+import { loadTurnstile } from '../turnstile';
 
 interface AdminLoginModalProps {
   onClose: () => void;
@@ -11,6 +12,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({ onClose, onLog
   const [showPass, setShowPass] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  React.useEffect(() => { void loadTurnstile().catch(err => setError(err.message)); }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -23,7 +25,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({ onClose, onLog
     try {
       await onLogin(passcode.trim());
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Incorrect admin password.');
+      setError(err instanceof Error ? err.message : 'Incorrect Studio password.');
     } finally {
       setBusy(false);
     }
@@ -50,12 +52,11 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({ onClose, onLog
 
         <form onSubmit={(e) => void handleSubmit(e)} className="stack-md">
           <p className="body-copy muted" style={{ marginBottom: 0 }}>
-            Enter your Studio password to upload drawings, edit sketchbooks, manage locks, and
-            read private inquiries.
+            Enter your Studio password. Cloudflare checks your browser before starting a two-hour session.
           </p>
 
           <label className="field">
-            <span className="field__label">Admin password</span>
+            <span className="field__label">Studio password</span>
             <div className="password-input-wrap">
               <input
                 type={showPass ? 'text' : 'password'}

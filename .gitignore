@@ -3,3 +3,13 @@ dist
 marketing
 .DS_Store
 *.log
+.dev.vars
+.dev.vars.*
+.env
+.env.*
+!.env.example
+.wrangler/
+*.tsbuildinfo
+coverage/
+*.pem
+*.key
